@@ -106,6 +106,28 @@ const assert = require("node:assert/strict");
     const sent = await page.evaluate(() => window.requests.map(r => r.content));
     assert.deepEqual(sent.map(parts => parts[0].text), ["demo stream", "Queued question"]);
     for (const parts of sent) assert.match(parts[1].image_url.url, /^data:image\/png;base64,/);
+    const confirm = page.getByRole("alertdialog");
+    const openDelete = async () => {
+      await first.hover();
+      await button("More actions for Fix the login redirect").click();
+      await button("Delete").click();
+      await confirm.waitFor();
+    };
+    await openDelete();
+    for (const key of ["Tab", "Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      assert(await confirm.evaluate(el => el.contains(document.activeElement)));
+    }
+    await page.keyboard.press("Enter");
+    await confirm.waitFor({ state: "hidden" });
+    assert(await first.isVisible());
+    await openDelete();
+    await box.focus();
+    await page.keyboard.press("Enter");
+    assert(await confirm.isVisible());
+    await confirm.getByRole("button", { name: "Delete" }).focus();
+    await page.keyboard.press("Enter");
+    await first.waitFor({ state: "hidden" });
     assert.deepEqual(errors, []);
     console.log("Edit, IME, quote, attachment, progress and background queue checks passed");
   } finally {

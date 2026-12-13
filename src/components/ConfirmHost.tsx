@@ -17,15 +17,26 @@ export default function ConfirmHost() {
 
   useEffect(() => {
     if (!message) return;
+    const previous = document.activeElement;
     okRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" && e.key !== "Enter") return;
+      if (e.key !== "Escape" && e.key !== "Enter" && e.key !== "Tab") return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      close(e.key === "Enter" && document.activeElement !== cancelRef.current);
+      if (e.key === "Tab") {
+        const next = document.activeElement === okRef.current ? cancelRef : okRef;
+        next.current?.focus();
+      } else if (e.key === "Escape" || document.activeElement === cancelRef.current) {
+        close(false);
+      } else if (document.activeElement === okRef.current && !e.repeat) {
+        close(true);
+      }
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
   }, [message]);
 
   const close = (value: boolean) => {
@@ -41,10 +52,13 @@ export default function ConfirmHost() {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => close(false)}>
       <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-message"
         className="w-[380px] rounded-2xl border border-[var(--bd)] bg-[var(--modal)] p-5 shadow-2xl animate-fade-up"
         onClick={(e) => e.stopPropagation()}
       >
-        <p className="max-h-[60vh] overflow-y-auto text-sm leading-relaxed text-[var(--txt)] whitespace-pre-wrap [overflow-wrap:anywhere]">{message}</p>
+        <p id="confirm-message" className="max-h-[60vh] overflow-y-auto text-sm leading-relaxed text-[var(--txt)] whitespace-pre-wrap [overflow-wrap:anywhere]">{message}</p>
         <div className="mt-5 flex justify-end gap-2">
           <button
             ref={cancelRef}
