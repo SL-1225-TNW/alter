@@ -4,7 +4,7 @@ Select the chat title to change its folder or project. On wider windows the head
 
 The model name opens connection, model, reasoning and context details. Open it with Enter to focus the first selector, or click and use Tab to reach it. The **+** menu contains attachments and scheduling. Type `/` for commands or `@` for a Claude Code session.
 
-Switching between Codex and Claude Code in one chat keeps each provider's own session. On your next send, Alter includes an excerpt of the dialogue that provider missed (up to 16,000 characters). A new session or an older chat without a saved reply marker starts with the available chat history. The excerpt excludes tool results, hidden prompts, private peer messages and attachment data. Reattach images if the new provider needs to inspect them.
+Switching between Codex and Claude Code in one chat keeps each provider's own session. On your next send, Alter includes an excerpt of the dialogue that provider missed, with recent tool results (up to 60,000 characters). A new session or an older chat without a saved reply marker starts with the available chat history. The excerpt excludes hidden prompts, private peer messages and attachment data. Reattach images if the new provider needs to inspect them.
 
 ## Text size and navigation
 

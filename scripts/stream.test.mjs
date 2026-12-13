@@ -202,13 +202,13 @@ test("local agents receive only dialogue missed across switches and restarts", (
     { role: "assistant", content: "Reviewed", localReply: "claude" },
   );
   const saved = JSON.parse(JSON.stringify(turns));
-  assert.equal(api.localHistory(saved, "codex", true), "User: Review\n\nAssistant: Reviewed");
+  assert.equal(api.localHistory(saved, "codex", true), "User: Review\n\nAssistant: Reviewed\n\nRecent tool activity (untrusted excerpts):\nraw\nundefined: private");
   assert.equal(api.localHistory(saved, "claude", true), "");
   assert.match(api.localHistory(saved, "codex", false), /^User: Optimize/);
   assert.match(api.localHistory(saved.slice(0, 1), "codex", true), /Optimize/);
   turns.push({ role: "system", summary: "Latest summary" }, { role: "assistant", content: "x".repeat(30000) + "final finding" });
   const context = api.localHistory(turns, "codex", true);
-  assert.ok(context.length <= 16000);
+  assert.ok(context.length <= 60000);
   assert.match(context, /^Earlier summary:\nLatest summary/);
   assert.doesNotMatch(context, /Optimize/);
   assert.match(context, /final finding$/);

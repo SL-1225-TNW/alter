@@ -107,15 +107,15 @@ export function localHistory(messages: Message[], provider: NonNullable<Message[
   let start = resume ? messages.length : 0;
   while (start && messages[start - 1].localReply !== provider) start--;
   const missed = messages.slice(start).filter((m) => !m.peerPrompt && !m.failed);
-  return transcriptOf(missed, 16000, false);
+  return transcriptOf(missed, 60000, true, Infinity);
 }
 
-export function transcriptOf(messages: Message[], limit = 60000, includeTools = true): string {
+export function transcriptOf(messages: Message[], limit = 60000, includeTools = true, clip = includeTools ? 4000 : Infinity): string {
   const { summary, rest } = sinceSummary(messages);
   const visible = rest.filter((m) => !m.hidden && !m.peer && !m.sentTo);
   const dialogue = visible
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content)
-    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${includeTools ? m.content.slice(0, 4000) : m.content}`);
+    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, clip)}`);
   const earlier = summary ? `Earlier summary:\n${summary.slice(0, Math.floor(limit / 4))}` : "";
   const evidence: string[] = [];
   let room = includeTools ? Math.floor(limit / 2) : 0;
