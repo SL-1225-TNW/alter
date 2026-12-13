@@ -281,6 +281,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const [planOpen, setPlanOpen] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [agents, setAgents] = useState<Record<string, AgentRun[]>>({});
+  const [clearedTasks, setClearedTasks] = useState<Record<string, Map<string, AgentRun["status"]>>>({});
   const [taskPanels, setTaskPanels] = useState<Record<string, boolean>>({});
   const [asks, setAsks] = useState<Record<string, ToolAsk[]>>({});
   const [streamingIds, setStreamingIds] = useState<string[]>([]); // conversations currently generating
@@ -349,7 +350,17 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const [browserPane, setBrowserPane] = useState(false);
   const [artifact, setArtifact] = useState<ArtifactType | null>(null);
   const selectedRoutine = routines.find((r) => r.id === runsRoutineId);
-  const tasks = activeId ? agents[activeId] ?? [] : [];
+  const tasks = activeId ? (agents[activeId] ?? []).filter(task =>
+    task.status === "running" || clearedTasks[activeId]?.get(task.id) !== task.status
+  ) : [];
+  const clearTasks = (items: AgentRun[]) => {
+    if (!activeId) return;
+    setClearedTasks(prev => {
+      const next = new Map(prev[activeId]);
+      for (const task of items) if (task.status !== "running") next.set(task.id, task.status);
+      return { ...prev, [activeId]: next };
+    });
+  };
   const runningTasks = tasks.filter(task => task.status === "running").length;
   const failedTasks = tasks.filter(task => task.status === "failed").length;
   const tasksOpen = !!activeId && tasks.length > 0 && !artifact && !browserPane && !selectedRoutine && (taskPanels[activeId] ?? !narrowSplit);
@@ -1386,6 +1397,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           })
           .filter((i) => i.data);
         if (!ccPrompt.trim() && ccImages.length) ccPrompt = "(see attached image)";
+        setClearedTasks(prev => ({ ...prev, [convId!]: new Map() }));
         setAgents((a) => ({ ...a, [convId!]: [] }));
         setAsks((a) => ({ ...a, [convId!]: [] }));
         const onAsk = (ask: ToolAsk | null, cancelledId?: string) => {
@@ -2194,6 +2206,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const deleteConversation = (id: string) => {
     cancelAutoReply(id);
     autoSeenRef.current.delete(id);
+    setAgents(({ [id]: _, ...rest }) => rest);
+    setClearedTasks(({ [id]: _, ...rest }) => rest);
+    setTaskPanels(({ [id]: _, ...rest }) => rest);
     // If it's mid-generation, stop that stream so it doesn't orphan.
     streamCtlsRef.current[id]?.abort();
     abortsRef.current[id]?.abort();
@@ -3806,7 +3821,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         </div>
       </main>
 
-      {tasksOpen && <TasksPanel key={activeId} tasks={tasks} onClose={() => showTasks(false)} />}
+      {tasksOpen && <TasksPanel key={activeId} tasks={tasks} onClear={clearTasks} onClose={() => showTasks(false)} />}
       {artifact && <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />}
       {browserPane && !artifact && (
         <BrowserPane

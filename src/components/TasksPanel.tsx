@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { AgentRun } from "../lib/api";
 import { useSideWidth } from "../lib/useSideWidth";
 import { IconCheck, IconChevronRight, IconClose } from "./Icons";
-import PanelClose from "./PanelClose";
+import PanelClose, { panelAction } from "./PanelClose";
 
 const groups = [
   ["running", "Running"],
@@ -11,18 +11,24 @@ const groups = [
   ["completed", "Completed"],
 ] as const;
 
-function Task({ task }: { task: AgentRun }) {
-  const [expanded, setExpanded] = useState(false);
+interface TaskProps {
+  task: AgentRun;
+  expanded: boolean;
+  onToggle: () => void;
+  onClear: (items: AgentRun[]) => void;
+}
+
+function Task({ task, expanded, onToggle, onClear }: TaskProps) {
   const title = task.desc || task.type || (task.backgroundTask ? "Command" : "Agent");
   const detail = task.status === "running" ? task.step : task.summary;
   const label = task.backgroundTask ? "Command" : task.type || "Agent";
   return (
-    <li>
+    <li className="flex items-start rounded-lg hover:bg-[var(--panel)] focus-within:bg-[var(--panel)]">
       <button
         type="button"
         aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-        className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-[0.8125rem] leading-5 transition-colors hover:bg-[var(--panel)] aria-expanded:bg-[var(--panel)]"
+        onClick={onToggle}
+        className="flex min-w-0 flex-1 items-start gap-2 rounded-lg p-2 text-left text-[0.8125rem] leading-5 transition-colors hover:bg-[var(--panel)] aria-expanded:bg-[var(--panel)]"
       >
         <span aria-hidden className="grid h-5 w-4 shrink-0 place-items-center">
           {task.status === "running" ? (
@@ -48,11 +54,33 @@ function Task({ task }: { task: AgentRun }) {
         </span>
         <span aria-hidden className={`grid h-5 shrink-0 place-items-center text-[var(--txt-faint)] ${expanded ? "rotate-90" : ""}`}><IconChevronRight /></span>
       </button>
+      {task.status !== "running" && (
+        <button
+          type="button"
+          title="Remove from list"
+          aria-label={`Remove ${title} from list`}
+          onClick={() => onClear([task])}
+          className={`${panelAction} mt-1 mr-1`}
+        >
+          <IconClose />
+        </button>
+      )}
     </li>
   );
 }
 
-export default function TasksPanel({ tasks, onClose }: { tasks: AgentRun[]; onClose: () => void }) {
+export default function TasksPanel({ tasks, onClose, onClear }: {
+  tasks: AgentRun[];
+  onClose: () => void;
+  onClear: TaskProps["onClear"];
+}) {
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggle = (id: string) => setExpanded(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   const { width, startDrag } = useSideWidth("alter.tasksWidth", 312, 240, 480);
   return (
     <aside id="background-tasks" aria-label="Background tasks" className="relative flex shrink-0 flex-col border-l border-[var(--bd-soft)] bg-[var(--bg)]" style={{ width, maxWidth: "50%" }}>
@@ -67,10 +95,24 @@ export default function TasksPanel({ tasks, onClose }: { tasks: AgentRun[]; onCl
           if (!items.length) return null;
           return (
             <section key={status} className="mb-3 last:mb-0">
-              <h3 className="flex items-center gap-2 px-2 py-1.5 text-xs font-medium text-[var(--txt-dim)]">
-                {label} <span className="tabular-nums text-[var(--txt-faint)]">{items.length}</span>
-              </h3>
-              <ul>{items.map(task => <Task key={task.id} task={task} />)}</ul>
+              <div className="flex min-h-7 items-center justify-between gap-1 pl-2 pr-1 text-xs font-medium text-[var(--txt-dim)]">
+                <h3 className="flex items-center gap-2">
+                  {label} <span className="tabular-nums text-[var(--txt-faint)]">{items.length}</span>
+                </h3>
+                {status !== "running" && (
+                  <button
+                    type="button"
+                    aria-label={`Clear ${status} tasks`}
+                    onClick={() => onClear(items)}
+                    className="h-7 rounded-md px-1.5 hover:bg-[var(--panel-2)] hover:text-[var(--txt)]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <ul>{items.map(task => (
+                <Task key={task.id} task={task} expanded={expanded.has(task.id)} onToggle={() => toggle(task.id)} onClear={onClear} />
+              ))}</ul>
             </section>
           );
         })}

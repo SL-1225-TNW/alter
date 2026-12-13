@@ -12,7 +12,9 @@ const turn = [
   task("b", "notification", { status: "completed", summary: "All tests passed" }),
   task("c", "started", { task_type: "local_bash", description: "npm run lint" }),
   task("c", "notification", { status: "failed", summary: "Check the configuration" }),
-  [3500, JSON.stringify({ type: "result", result: "Finished checking navigation." })],
+  task("d", "started", { task_type: "local_bash", description: "Check output" }),
+  [2200, task("a", "notification", { status: "completed", summary: "Navigation works", usage: { tool_uses: 4 } })[1]],
+  [2500, JSON.stringify({ type: "result", result: "Finished checking navigation." })],
 ];
 
 (async () => {
@@ -22,7 +24,7 @@ const turn = [
     for (const name of ["chats.json", "storage.json"]) {
       fs.copyFileSync(path.join(__dirname, "sample", name), path.join(dir, name));
     }
-    fs.writeFileSync(path.join(dir, "replay.json"), JSON.stringify({ claude_code: [turn] }));
+    fs.writeFileSync(path.join(dir, "replay.json"), JSON.stringify({ claude_code: [turn, turn] }));
     process.env.ALTER_HARNESS_DIR = dir;
     const { createServer } = await import("vite");
     server = await createServer({
@@ -52,6 +54,16 @@ const turn = [
     await pane.getByText("Reviewer · 4 tool calls").waitFor();
     assert.equal(await tasks.getAttribute("aria-expanded"), "true");
     if (process.env.ALTER_TASK_SHOTS) await page.screenshot({ path: path.join(process.env.ALTER_TASK_SHOTS, "tasks-wide.png") });
+    assert.equal(await button("Clear running tasks").count(), 0);
+    assert.equal(await button("Remove Check output from list").count(), 0);
+    await pane.getByRole("button", { name: /^Remove node/ }).click();
+    assert.equal(await pane.getByText("All tests passed").count(), 0);
+    await pane.getByText("Navigation works").waitFor();
+    assert.equal(await pane.getByText("All tests passed").count(), 0);
+    assert(await pane.getByText("Reviewer · 4 tool calls").isVisible());
+    await button("Clear failed tasks").click();
+    assert.equal(await pane.getByText("Check the configuration").count(), 0);
+    assert.equal(await tasks.textContent(), "Tasks2");
     await button("Close background tasks").click();
     await pane.waitFor({ state: "hidden" });
     await page.getByText("Finished checking navigation.", { exact: true }).first().waitFor();
@@ -81,6 +93,28 @@ const turn = [
     await pane.waitFor({ state: "hidden" });
     await tasks.click();
     await pane.waitFor();
+    await button("Clear completed tasks").click();
+    assert.equal(await tasks.textContent(), "Tasks1");
+    await button("Remove Check output from list").click();
+    await pane.waitFor({ state: "hidden" });
+    assert.equal(await tasks.count(), 0);
+    assert(await page.getByText("Finished checking navigation.", { exact: true }).first().isVisible());
+    await box.fill("Review the same tasks again.");
+    await box.press("Enter");
+    await tasks.waitFor();
+    if (await tasks.getAttribute("aria-expanded") === "false") await tasks.click();
+    await pane.getByText("All tests passed").waitFor();
+    await pane.getByText("Check the configuration").waitFor();
+    await page.getByText("Finished checking navigation.", { exact: true }).last().waitFor();
+    await pane.getByText(/Stopped/).waitFor();
+    await button("Clear completed tasks").click();
+    assert.equal(await tasks.textContent(), "Tasks2");
+    await button("Clear stopped tasks").click();
+    await button("Clear failed tasks").click();
+    await pane.waitFor({ state: "hidden" });
+    await page.reload();
+    await box.waitFor();
+    assert.equal(await tasks.count(), 0);
     assert.deepEqual(errors, []);
     console.log("Passed background tasks, closing during a run, browser switching, chat isolation and narrow layout.");
   } finally {
