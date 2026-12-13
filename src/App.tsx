@@ -3324,9 +3324,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
               </div>
             )}
             {quote && (
-              <div className="mb-2 flex items-center gap-2 rounded-lg border border-[var(--bd-soft)] bg-[var(--panel)] pl-2.5 pr-1.5 py-1.5 text-[0.8125rem] text-[var(--txt-dim)]">
+              <div className="mb-1 flex h-7 w-fit max-w-full items-center gap-1.5 rounded-md bg-[var(--panel)] pl-2 pr-0.5 text-xs text-[var(--txt-dim)]">
                 <span className="shrink-0 text-[var(--txt-faint)]">Replying to</span>
-                <span className="line-clamp-2 min-w-0 flex-1 border-l-2 border-[var(--bd)] pl-2">{quote}</span>
+                <span title={quote} className="min-w-0 truncate border-l border-[var(--bd)] pl-1.5">{quote}</span>
                 <button onClick={() => setQuote(null)} className={compactAction} title="Drop the quote">
                   <IconClose />
                 </button>

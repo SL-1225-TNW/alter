@@ -54,6 +54,10 @@ Cards appear in any mode when the model asks a question. In Chat only mode Alter
 
 If you are on another chat when a card appears, that chat is marked unread and Alter sends a notification.
 
+## Quoted replies
+
+Select text in an answer to start a side chat. The reply preview fits on one line. Hover over it to read the full quote, or select **×** to remove it.
+
 ## Interrupt and queue
 
 - **Enter** or **Queue** during a turn saves the follow-up and its attachments with the chat. The current task keeps running. The queued message goes next, including after a reload. If its connection was removed, choose a replacement in that chat before delivery.
