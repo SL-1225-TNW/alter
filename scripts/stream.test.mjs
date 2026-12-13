@@ -28,7 +28,7 @@ const turn = (status, error) => ({ method: "turn/completed", params: { turn: { s
 const claude = { type: "assistant", message: { content: [{ type: "text", text: "Hello" }] } };
 const result = { type: "result", result: "Hello" };
 
-function check(provider, name, lines, expected, { painted, offline, cancelled, useTools = true, mode, phases, steps, delayed } = {}) {
+function check(provider, name, lines, expected, { painted, offline, cancelled, useTools = true, mode, phases, steps, delayed, readings, apiKey } = {}) {
   test(`${provider} · ${name}`, { timeout: 2000 }, async () => {
     const api = {};
     let lastText = "";
@@ -67,10 +67,12 @@ function check(provider, name, lines, expected, { painted, offline, cancelled, u
     const activity = [], progress = [];
     const local = [null, null, null, mode ?? null, paint, (label) => activity.push(label), signal];
     const phase = (label) => progress.push(label);
+    const reported = [];
+    const limits = ({ readAt, session, weekly }) => reported.push([Number.isFinite(readAt), session, weekly]);
     const run = {
       http: () => api.streamChat({ baseUrl: "https://example.invalid", model: "sample", mode }, [], paint, signal, useTools),
-      codex: () => api.codexChat("", [], "/tmp/project", "chat", "run", ...local, undefined, undefined, undefined, undefined, phase),
-      claude: () => api.claudeCodeChat("", [], "/tmp/project", "chat", ...local, undefined, undefined, undefined, undefined, undefined, phase),
+      codex: () => api.codexChat("", [], "/tmp/project", "chat", "run", ...local, undefined, undefined, undefined, undefined, phase, undefined, limits),
+      claude: () => api.claudeCodeChat("", [], "/tmp/project", "chat", ...local, undefined, undefined, undefined, undefined, apiKey, phase, undefined, limits),
     };
     if (expected instanceof RegExp) await assert.rejects(run[provider](), expected);
     else if (typeof expected === "string") {
@@ -80,6 +82,7 @@ function check(provider, name, lines, expected, { painted, offline, cancelled, u
     }
     else assert.deepEqual((await run[provider]()).toolCalls, expected);
     assert.equal(calls, cancelled ? 0 : 1);
+    if (readings) assert.deepEqual(reported, readings);
     if (phases) assert.deepEqual(progress, phases);
     if (steps) assert.deepEqual(activity, steps);
     if (painted !== undefined) assert.equal(lastText, painted);
@@ -217,3 +220,35 @@ test("local agents receive only dialogue missed across switches and restarts", (
 check("claude", "drains delayed result before deciding the turn failed", [claude, result], "Hello", { delayed: true });
 check("codex", "drains delayed turn completion before returning", [codex, turn("completed")], "Hello", { delayed: true });
 check("claude", "delayed provider failures remain failures", [claude, { type: "result", is_error: true, result: "quota exceeded" }], /quota exceeded/, { delayed: true });
+
+const reset = 1800000000;
+const windows = {
+  type: "rate_limit_event",
+  rate_limit_info: { unifiedWindows: {
+    five_hour: { utilization: 0, resetsAt: reset },
+    seven_day: { utilization: 0.783, resetsAt: reset + 1 },
+  } },
+};
+const quota = (primary, secondary, limitId = "codex") => ({
+  method: "account/rateLimits/updated", params: { rateLimits: { limitId, primary, secondary } },
+});
+const five = { windowDurationMins: 300, usedPercent: 27, resetsAt: reset };
+const week = { windowDurationMins: 10080, usedPercent: 63, resetsAt: reset + 1 };
+check("claude", "session and weekly utilization reported as fractions", [windows, claude, result], "Hello", {
+  readings: [[true, { percent: 0, resetsAt: reset * 1000 }, { percent: 78.3, resetsAt: (reset + 1) * 1000 }]],
+});
+check("claude", "keyed accounts do not replace subscription readings", [windows, claude, result], "Hello", {
+  apiKey: "fixture", readings: [],
+});
+check("codex", "weekly primary and reversed windows are labelled by duration", [
+  quota(week, null), quota(week, five), quota(five, week, "other"), quota({}, null), codex, turn("completed"),
+], "Hello", {
+  readings: [
+    [true, undefined, { percent: 63, resetsAt: (reset + 1) * 1000 }],
+    [true, { percent: 27, resetsAt: reset * 1000 }, { percent: 63, resetsAt: (reset + 1) * 1000 }],
+  ],
+});
+check("codex", "invalid readings do not overwrite previous usage", [
+  quota({ ...five, usedPercent: -2 }, { ...week, usedPercent: null }),
+  quota({ ...five, windowDurationMins: 60 }, null), codex, turn("completed"),
+], "Hello", { readings: [] });

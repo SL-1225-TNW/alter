@@ -1576,7 +1576,7 @@ async fn codex_chat(
                 }
                 continue;
             }
-            if method.starts_with("mcpServer/") || method.starts_with("account/") {
+            if method.starts_with("mcpServer/") || (method.starts_with("account/") && method != "account/rateLimits/updated") {
                 continue;
             }
             let _ = on_chunk.send(line);

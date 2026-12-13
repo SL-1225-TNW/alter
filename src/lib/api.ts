@@ -519,6 +519,15 @@ async function runLocalStream(command: string, args: Record<string, unknown>, ch
   }
 }
 
+type UsageWindow = { percent: number; resetsAt?: number };
+export type UsageReading = { readAt: number; session?: UsageWindow; weekly?: UsageWindow };
+
+function usageWindow(percent: unknown, reset: unknown): UsageWindow | undefined {
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0) return;
+  const resetsAt = typeof reset === "number" && reset > 0 && reset <= 8.64e12 ? reset * 1000 : undefined;
+  return { percent: Math.round(percent * 10) / 10, resetsAt };
+}
+
 export async function codexChat(
   prompt: string,
   images: { mediaType: string; data: string }[],
@@ -537,7 +546,8 @@ export async function codexChat(
   onAsk?: (ask: ToolAsk | null, cancelledId?: string) => void,
   onAgents?: (agents: AgentRun[]) => void,
   onProgress?: (phase: string) => void,
-  room?: string
+  room?: string,
+  onUsage?: (reading: UsageReading) => void
 ): Promise<{ content: string; interrupted: boolean; threadId: string | null; tokens: number | null }> {
   let streamed = "";
   let base = "";
@@ -664,6 +674,19 @@ export async function codexChat(
         case "serverRequest/resolved":
           onAsk?.(null, String(p.requestId));
           return;
+        case "account/rateLimits/updated": {
+          const limits = ev.params?.rateLimits;
+          if (!limits || (limits.limitId && limits.limitId !== "codex")) return;
+          const reading: UsageReading = { readAt: Date.now() };
+          for (const window of [limits.primary, limits.secondary]) {
+            const minutes = window?.windowDurationMins;
+            if (minutes !== 300 && minutes !== 10080) continue;
+            const value = usageWindow(window.usedPercent, window.resetsAt);
+            if (value) reading[minutes === 300 ? "session" : "weekly"] = value;
+          }
+          if (reading.session || reading.weekly) onUsage?.(reading);
+          return;
+        }
         case "thread/tokenUsage/updated": {
           const u = (p.tokenUsage as { last?: { inputTokens?: number; outputTokens?: number } } | undefined)?.last;
           if (u) tokens = (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
@@ -844,7 +867,8 @@ export async function claudeCodeChat(
   onAsk?: (ask: ToolAsk | null, cancelledId?: string) => void,
   apiKey?: string,
   onProgress?: (phase: string) => void,
-  room?: string
+  room?: string,
+  onUsage?: (reading: UsageReading) => void
 ): Promise<{ content: string; interrupted: boolean; sessionId: string | null; costUsd: number | null; tokens: number | null }> {
   let streamed = ""; // text of the current segment (reset at each tool boundary)
   let result = ""; // authoritative final answer from the result event
@@ -867,6 +891,16 @@ export async function claudeCodeChat(
       if (ev.session_id && ev.session_id !== sid) {
         sid = ev.session_id;
         onSession?.(sid!);
+      }
+
+      if (ev.type === "rate_limit_event" && !apiKey) {
+        const windows = ev.rate_limit_info?.unifiedWindows;
+        const window = (w: { utilization?: number; resetsAt?: number } | undefined) =>
+          typeof w?.utilization === "number" ? usageWindow(w.utilization * 100, w.resetsAt) : undefined;
+        const session = window(windows?.five_hour);
+        const weekly = window(windows?.seven_day);
+        if (session || weekly) onUsage?.({ readAt: Date.now(), session, weekly });
+        return;
       }
 
       if (ev.type === "control_request" && ev.request?.subtype === "can_use_tool") {

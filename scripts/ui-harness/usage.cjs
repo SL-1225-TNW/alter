@@ -1,0 +1,93 @@
+const { chromium } = require("playwright-core");
+const assert = require("node:assert/strict");
+
+(async () => {
+  process.env.ALTER_HARNESS = "sample";
+  delete process.env.ALTER_HARNESS_DIR;
+  const { createServer } = await import("vite");
+  const server = await createServer({
+    configFile: "scripts/ui-harness/vite.config.mjs",
+    server: { port: 52838, host: "127.0.0.1", hmr: false },
+    logLevel: "error",
+  });
+  let browser;
+  try {
+    await server.listen();
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 720, height: 560 } });
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const entry = event => [5, JSON.stringify(event)];
+    const replay = {
+      claude_code: [[
+        entry({ type: "rate_limit_event", rate_limit_info: { unifiedWindows: {
+          five_hour: { utilization: 0.12, resetsAt }, seven_day: { utilization: 0.18, resetsAt: resetsAt + 86400 },
+        } } }),
+        entry({ type: "result", result: "Claude finished.", total_cost_usd: 1.23 }),
+      ]],
+      codex_chat: [[
+        entry({ method: "account/rateLimits/updated", params: { rateLimits: {
+          limitId: "codex", primary: { windowDurationMins: 10080, usedPercent: 37, resetsAt }, secondary: null,
+        } } }),
+        entry({ method: "item/agentMessage/delta", params: { itemId: "m", delta: "Codex finished." } }),
+        entry({ method: "turn/completed", params: { turn: { status: "completed" } } }),
+      ]],
+    };
+    await page.route("**/@harness/boot.js", async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace("const CHATS =", `
+        window.__HARNESS_REPLAY__ = ${JSON.stringify(replay)};
+        const settings = JSON.parse(localStorage.getItem("alter.settings"));
+        settings.connections.push({ id: "cx", baseUrl: "codex://local", model: "codex", name: "Codex", apiKey: "" });
+        localStorage.setItem("alter.settings", JSON.stringify(settings));
+        window.__HARNESS_CHATS__[0].connectionId = "cx";
+        window.__HARNESS_CHATS__[0].model = "codex";
+        const CHATS =`);
+      await route.fulfill({ response, body });
+    });
+    await page.goto(server.resolvedUrls.local[0]);
+    const dialog = page.getByRole("dialog", { name: "Usage" });
+    const send = async text => {
+      const box = page.getByLabel("Message Alter", { exact: true });
+      await box.fill(text);
+      await box.press("Enter");
+    };
+    const empty = async () => {
+      await send("/usage");
+      await dialog.waitFor();
+      assert.equal(await dialog.getByText("No reading yet").count(), 2);
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+    };
+    await empty();
+    for (const [title, name] of [["Weekly report draft", "Claude"], ["Fix the login redirect", "Codex"]]) {
+      await page.getByText(title, { exact: true }).first().click();
+      await send("Please reply.");
+      await page.getByText(name + " finished.", { exact: true }).first().waitFor();
+    }
+    await page.keyboard.press("Control+=");
+    await page.keyboard.press("Control+=");
+    await page.getByLabel("Message Alter", { exact: true }).fill("/usage");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await dialog.waitFor();
+    const text = await dialog.innerText();
+    for (const label of ["12% used", "18% used", "37% used", "API-equivalent cost", "$1.23", "Resets", "Read "]) assert(text.includes(label), text);
+    assert.equal(await dialog.getByText("No reading yet").count(), 1);
+    assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (process.env.ALTER_USAGE_SHOT) await page.screenshot({ path: process.env.ALTER_USAGE_SHOT });
+    await dialog.getByLabel("Close usage").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("[data-chat-message]").getByText(/API-equivalent cost/).count(), 0);
+    const log = await page.evaluate(() => window.__HARNESS_LOG__);
+    assert.deepEqual(log.filter(x => ["codex_chat", "claude_code", "stream_chat"].includes(x)), ["claude_code", "codex_chat"]);
+    await page.reload();
+    await empty();
+    assert.deepEqual(errors, []);
+    console.log("Passed usage readings, reset times, keyboard dismissal, chat isolation and restart.");
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+})();

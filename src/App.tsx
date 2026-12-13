@@ -120,6 +120,7 @@ import {
   buildHistory,
   buildSystemPrompt,
   AgentRun,
+  type UsageReading,
   ToolAsk,
   answerAsk,
   cliInstallTerminal,
@@ -199,9 +200,13 @@ interface Peer {
 }
 import PrChips from "./components/PrChips";
 import ConfirmHost from "./components/ConfirmHost";
+import UsageDialog from "./components/UsageDialog";
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(() => storage.loadSettings());
+  const [showUsage, setShowUsage] = useState(false);
+  const [codexUsage, setCodexUsage] = useState<UsageReading>();
+  const [claudeUsage, setClaudeUsage] = useState<UsageReading>();
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>(() => storage.loadConversations());
   const [memories, setMemories] = useState<MemoryItem[]>(() => storage.loadMemories());
@@ -1053,6 +1058,12 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       : current;
     if (opts?.text === undefined && readingFiles) return;
     const typed = (opts?.text ?? input).trim();
+    if (opts?.text === undefined && typed.toLowerCase() === "/usage") {
+      setInput("");
+      setSlashIdx(0);
+      setShowUsage(true);
+      return;
+    }
     const q = opts?.text === undefined && quote ? quote : null;
     const text = q ? `> ${q.replace(/\n/g, "\n> ")}\n\n${typed}` : typed;
     const shown = opts?.display ?? typed;
@@ -1460,7 +1471,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             onAsk,
             (list) => setAgents((a) => ({ ...a, [convId!]: list })),
             progress,
-            priorConv?.bridge?.room
+            priorConv?.bridge?.room,
+            setCodexUsage
           );
           const reply: Message = { role: "assistant", content: r.content, localReply: "codex" };
           updateConversation(convId, (c) => ({
@@ -1502,7 +1514,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           onAsk,
           (settings.connections ?? []).find((c) => c.id === settings.activeConnectionId)?.apiKey,
           progress,
-          priorConv?.bridge?.room
+          priorConv?.bridge?.room,
+          setClaudeUsage
         );
         const reply: Message = { role: "assistant", content, localReply: "claude" };
         updateConversation(convId, (c) => ({
@@ -2343,46 +2356,6 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     if (activeId) updateConversation(activeId, (c) => ({ ...c, effort: e }));
   };
 
-  // Local, instant, token-free: Alter's own tally from Claude Code result events.
-  const showUsage = () => {
-    const money = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
-    const total = conversations.reduce((s, c) => s + (c.costUsd ?? 0), 0);
-    const priced = conversations.filter((c) => c.costUsd != null);
-    const conn = (settings.connections ?? []).find((c) => c.id === (active?.connectionId ?? settings.activeConnectionId));
-    const onClaudeCode = conn ? isClaudeCodeUrl(conn.baseUrl) : isClaudeCodeUrl(settings.baseUrl);
-    const provider = conn && conn.name !== "Default" ? conn.name : conn?.model || settings.model || "this connection";
-    const chatTokens = active?.lastTokens ? active.lastTokens.toLocaleString() + " context tokens" : "—";
-    const ccLifetime = priced.length
-      ? `Claude Code (separate): ${money(total)} across ${priced.length} chat${priced.length === 1 ? "" : "s"}`
-      : "";
-    const lines = (
-      onClaudeCode
-        ? [
-            "**Usage** — Alter's own tally from Claude Code's result events. Instant, no model call.",
-            "",
-            `Total spend: ${money(total)} across ${priced.length} Claude Code chat${priced.length === 1 ? "" : "s"}`,
-            active ? `This chat: ${chatTokens}${active.costUsd != null ? " · " + money(active.costUsd) : ""}` : "",
-            "",
-            "_Subscription %/limit and reset time live in the Claude Code terminal's `/usage`. Alter shows the limit when a chat actually hits it._",
-          ]
-        : [
-            `**Usage** — this chat runs on **${provider}** over HTTP. Alter tracks token counts here, not cost — only Claude Code reports spend, so there's nothing to tally for this provider.`,
-            "",
-            `This chat: ${chatTokens}`,
-            ccLifetime,
-            "",
-            `_For actual spend on ${provider}, check the provider or gateway's own dashboard._`,
-          ]
-    )
-      .filter(Boolean)
-      .join("\n");
-    if (active) {
-      updateConversation(active.id, (c) => ({ ...c, messages: [...c.messages, { role: "assistant", content: lines }] }));
-    } else {
-      setInfo(`Total Claude Code spend: ${money(total)} across ${priced.length} chats`);
-    }
-  };
-
   const summarizeChat = async (conv: Conversation): Promise<string> => {
     const conns = settings.connections ?? [];
     const conn = conns.find((k) => k.id === (conv.connectionId ?? settings.activeConnectionId));
@@ -2430,7 +2403,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     { cmd: "/bridge", desc: "Start two chats with Codex leading and Claude reviewing", run: () => setInput("/bridge ") },
     { cmd: "/handoff", desc: "Hand a task to a background chat (task only)", run: () => setInput("/handoff ") },
     { cmd: "/handoff-full", desc: "Hand a task to a background chat with this conversation", run: () => setInput("/handoff-full ") },
-    { cmd: "/usage", desc: "Show cost tally (instant, no tokens)", run: showUsage },
+    { cmd: "/usage", desc: "See limits, reset times and API-equivalent cost", run: () => setShowUsage(true) },
     { cmd: "/compact", desc: "Summarize this chat and continue from the summary", run: () => void compactChat() },
     { cmd: "/auto", desc: "Auto: act freely, ask only before risky or outward actions", run: () => applyMode("auto") },
     { cmd: "/ask", desc: "Ask before every action", run: () => applyMode("ask") },
@@ -3919,6 +3892,15 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         />
       )}
 
+      {showUsage && (
+        <UsageDialog
+          claude={claudeUsage}
+          codex={codexUsage}
+          chats={conversations}
+          active={active}
+          onClose={() => setShowUsage(false)}
+        />
+      )}
       <ConfirmHost />
 
     </div>

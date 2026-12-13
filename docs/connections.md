@@ -67,3 +67,9 @@ Settings, Connections, Delete connection. Chats that used it keep their history.
 
 - Errors from sign in and connections: [troubleshooting.md](troubleshooting.md#connections-and-sign-in)
 - The extension picks a connection per action: [bridge-and-extension.md](bridge-and-extension.md)
+
+## Usage and limits
+
+Type `/usage` in any chat or a new composer to see the last five-hour and weekly readings Claude Code and Codex reported since Alter started. Each section shows the time of the reading. Reset times use your local clock. **No reading yet** means that window hasn't been reported. Some accounts only report a weekly limit. Sending a normal message through a signed-in provider can update its readings. Claude Code API key connections do not update subscription limits.
+
+Opening the dialog makes no model call and adds nothing to chat history. Context tokens refer to the current chat. The **API-equivalent cost** sums Claude Code estimates from saved chats, including chats using subscriptions. It does not tell you what you paid.
