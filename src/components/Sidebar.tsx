@@ -490,7 +490,12 @@ export default function Sidebar({
           <SelectField variant="project" title="Project" value={activeProjectId ?? ""}
             options={[
               { value: "", label: "All chats" },
-              ...projects.map(project => ({ value: project.id, label: project.name })),
+              ...projects.map(project => {
+                const twins = projects.filter(p => p.id !== project.id && p.name.trim().toLowerCase() === project.name.trim().toLowerCase());
+                const base = (f?: string) => f?.split(/[\\/]/).filter(Boolean).pop();
+                const folder = twins.some(p => base(p.folder) === base(project.folder)) ? project.folder : base(project.folder);
+                return { value: project.id, label: twins.length && folder ? `${project.name} (${folder})` : project.name };
+              }),
               { value: "__new__", label: "＋ New project…", action: true },
             ]}
             onChange={value => {
