@@ -501,3 +501,24 @@ export const slugify = (s: string) =>
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+
+export const builtInCommands = new Set([
+  "new", "clear", "bridge", "handoff", "handoff-full", "usage", "compact", "auto",
+  "ask", "plan", "chat", "folder", "attach", "routine", "routines", "settings",
+]);
+
+export function skillCommands(skills: Pick<Skill, "name">[]) {
+  const slugs = skills.map((s) => slugify(s.name));
+  const reserved = new Set([...builtInCommands, ...slugs]);
+  const used = new Set(builtInCommands);
+  return slugs.map((slug) => {
+    let command = slug;
+    if (!slug || used.has(slug)) {
+      const base = slug ? `${slug}-skill` : "skill";
+      command = base;
+      for (let i = 2; reserved.has(command) || used.has(command); i++) command = `${base}-${i}`;
+    }
+    used.add(command);
+    return command;
+  });
+}

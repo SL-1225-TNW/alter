@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { action, cancelAction, field as input, SettingsBack, SettingsHeading } from "./SettingsRow";
-import { Skill, newId, slugify } from "../lib/store";
+import { Skill, newId, slugify, skillCommands } from "../lib/store";
 import { confirmDialog } from "../lib/confirm";
 import { useEscapeHold } from "../lib/escape";
 
@@ -130,7 +130,10 @@ export default function SkillsPage({ active, skills, onChange, onBack, embedded 
     setInstructions(s.instructions);
   };
 
+  const commands = skillCommands(skills);
   const duplicate = skills.some((s) => s.id !== editing && slugify(s.name) === slugify(name));
+  const preview = editing === "new" ? skillCommands([...skills, { name }])[skills.length]
+    : skillCommands(skills.map((s) => s.id === editing ? { name } : s))[skills.findIndex((s) => s.id === editing)];
   const save = () => {
     if (duplicate || !name.trim() || !instructions.trim()) return;
     const id = editing && editing !== "new" ? editing : newId();
@@ -177,10 +180,10 @@ export default function SkillsPage({ active, skills, onChange, onBack, embedded 
         </div>
       </div>
       {skills.length === 0 && <p className="py-8 text-center text-[0.8125rem] text-[var(--txt-dim)]">No skills yet.</p>}
-      {skills.map((s) => (
+      {skills.map((s, i) => (
         <div key={s.id} className="group flex items-center gap-3 border-b border-[var(--bd-soft)] py-3 last:border-b-0">
           <button onClick={() => openEdit(s)} className="min-w-0 flex-1 text-left">
-            <p className="truncate text-sm text-[var(--txt)]">{s.name}</p>
+            <p className="truncate text-sm text-[var(--txt)]">{s.name}{commands[i] !== slugify(s.name) && <span className="ml-2 text-xs text-[var(--txt-dim)]">/{commands[i]}</span>}</p>
             {s.description && <p className="mt-0.5 line-clamp-2 text-[0.8125rem] leading-snug text-[var(--txt-dim)]">{s.description}</p>}
           </button>
           <button onClick={() => openEdit(s)} className="min-h-7 shrink-0 rounded-md px-2 py-0.5 text-[0.8125rem] text-[var(--txt-dim)] opacity-0 hover:bg-[var(--panel-2)] hover:text-[var(--txt)] group-hover:opacity-100 focus-visible:opacity-100">
@@ -201,6 +204,7 @@ export default function SkillsPage({ active, skills, onChange, onBack, embedded 
       <div>
         <label htmlFor="skill-name" className="text-[0.8125rem] text-[var(--txt-dim)]">Name</label>
         <input id="skill-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Commit messages" className={`${input} mt-1`} />
+        {name.trim() && !duplicate && preview && <p role="status" className="mt-1 text-xs text-[var(--txt-dim)]">{slugify(name) && preview !== slugify(name) ? `/${slugify(name)} is already in use. ` : ""}Run this skill with /{preview}.</p>}
         {duplicate && <p role="alert" className="mt-1 text-xs text-red-400">Another skill already uses /{slugify(name)}. Choose a different name.</p>}
       </div>
       <div>

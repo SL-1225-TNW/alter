@@ -208,7 +208,8 @@ import {
   limitResetAt,
   PlanItem,
   PROVIDER_PRESETS,
-  slugify,
+  builtInCommands,
+  skillCommands,
 } from "./lib/store";
 
 interface Peer {
@@ -236,6 +237,7 @@ export default function App() {
     () => localStorage.getItem("alter.activeProject")
   );
   const [skills, setSkills] = useState<Skill[]>(() => storage.loadSkills());
+  const commands = useMemo(() => skillCommands(skills), [skills]);
   const [view, setView] = useState<"chat" | "settings">(() => {
     const s = storage.loadSettings();
     return s.apiKey || isLocalAgentUrl(s.baseUrl) ? "chat" : "settings";
@@ -1153,7 +1155,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     // the bubble shows what was typed. Claude Code's own skills pass through as-is.
     if (opts?.text === undefined) {
       const m = text.match(/^\/([\w-]+)\s*([\s\S]*)$/);
-      const skill = m && skills.find((s) => slugify(s.name) === m[1].toLowerCase());
+      const skill = m && skills[commands.indexOf(m[1].toLowerCase())];
       if (skill) {
         setInput("");
         setAttachments([]);
@@ -2488,14 +2490,14 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     { cmd: "/routine", desc: "Create a routine from a description", run: () => openSettings("routines") },
     { cmd: "/routines", desc: "Open routines", run: () => openSettings("routines") },
     { cmd: "/settings", desc: "Open settings", run: () => openSettings() },
-    ...skills.map((s) => ({
-      cmd: "/" + slugify(s.name),
+    ...skills.map((s, i) => ({
+      cmd: "/" + commands[i],
       desc: (s.description || "Skill").slice(0, 90),
-      run: () => setInput("/" + slugify(s.name) + " "),
+      run: () => setInput("/" + commands[i] + " "),
     })),
     ...(claudeCodeActive
       ? claudeSkills
-          .filter((cs) => !skills.some((s) => slugify(s.name) === cs.name))
+          .filter((cs) => !builtInCommands.has(cs.name.toLowerCase()) && !commands.includes(cs.name.toLowerCase()))
           .map((cs) => ({
             cmd: "/" + cs.name,
             desc: (cs.description || "Claude Code skill").slice(0, 90),
