@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Routine, Schedule, Connection, newId, scheduleLabel, isClaudeCodeUrl, isCodexUrl } from "../lib/store";
+import { Routine, Schedule, Connection, newId, routineLabels, scheduleLabel, isClaudeCodeUrl, isCodexUrl } from "../lib/store";
 import { confirmDialog } from "../lib/confirm";
 import SelectField from "./SelectField";
 import Switch from "./Switch";
@@ -135,6 +135,8 @@ export default function RoutinesPage({
     ? (!Number.isSafeInteger(draft.everyMinutes) || draft.everyMinutes < 1 ? "Enter a whole number of minutes, at least 1." : "")
     : !/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time) ? "Choose a time."
     : draft.kind === "weekly" && !draft.days.length ? "Select at least one day." : "";
+  const labels = routineLabels(routines);
+  const nameTaken = routines.some((r) => r.id !== draft.id && r.name.trim().toLowerCase() === draft.name.trim().toLowerCase());
   const problem = problemFor(draft.connectionId);
   const ready = !!draft.name.trim() && !!draft.prompt.trim() && !scheduleError && !problem && !generating;
   const save = () => {
@@ -158,7 +160,7 @@ export default function RoutinesPage({
 
   const toggle = (id: string) => onChange(routines.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)));
   const remove = async (r: Routine) => {
-    if (!(await confirmDialog(`Delete routine "${r.name}"?`))) return false;
+    if (!(await confirmDialog(`Delete routine "${labels.get(r.id) ?? r.name}"?`))) return false;
     onChange(routines.filter((x) => x.id !== r.id));
     return true;
   };
@@ -182,7 +184,8 @@ export default function RoutinesPage({
         {routines.map((r) => (
           <div key={r.id} className="group flex items-center gap-4 border-b border-[var(--bd-soft)] py-3.5 last:border-b-0">
             <button onClick={() => openEdit(r)} className="min-w-0 flex-1 text-left">
-              <span className={`block [overflow-wrap:anywhere] text-sm ${r.enabled ? "text-[var(--txt)]" : "text-[var(--txt-dim)]"}`}>{r.name}</span>
+              <span className={`block [overflow-wrap:anywhere] text-sm ${r.enabled ? "text-[var(--txt)]" : "text-[var(--txt-dim)]"}`}>{labels.get(r.id) ?? r.name}</span>
+              {labels.has(r.id) && <span title={r.prompt} className="mt-0.5 line-clamp-2 text-[0.8125rem] text-[var(--txt-dim)] [overflow-wrap:anywhere]">{r.prompt}</span>}
               {problemFor(r.connectionId) && <span className="mt-0.5 block text-xs text-red-400">{problemFor(r.connectionId)}</span>}
               <span className="mt-0.5 block text-[0.8125rem] text-[var(--txt-dim)]">
                 {scheduleLabel(r)}
@@ -198,7 +201,7 @@ export default function RoutinesPage({
             >
               Run now
             </button>
-            <Switch on={r.enabled} onChange={() => toggle(r.id)} title={`Enable ${r.name}`} />
+            <Switch on={r.enabled} onChange={() => toggle(r.id)} title={`Enable ${labels.get(r.id) ?? r.name}`} />
           </div>
         ))}
       </div>
@@ -227,6 +230,7 @@ export default function RoutinesPage({
       </Row>
       <Row
         title="Name"
+        desc={nameTaken ? "Another routine has this name. Pick a different name to tell them apart." : undefined}
         control={<input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Daily ticket digest" className={field} />}
       />
       <Row title="Instructions" desc="What Alter should do on each run.">

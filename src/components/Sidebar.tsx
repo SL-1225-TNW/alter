@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Conversation, IS_MAC, Project, Routine } from "../lib/store";
+import { Conversation, IS_MAC, Project, Routine, routineLabels } from "../lib/store";
 import { sidebarProject } from "../lib/chatProject";
 import { confirmDialog } from "../lib/confirm";
 import Logo from "./Logo";
@@ -252,6 +252,7 @@ export default function Sidebar({
     );
   };
   // Every routine shows, even with no run yet, so the sidebar is the routine list.
+  const labels = routineLabels(routines);
   const routineRows = routines.map((r) => ({ routine: r, runs: runsByRoutine.get(r.id) ?? [] }));
 
   const openChat = (id: string) => {
@@ -517,12 +518,12 @@ export default function Sidebar({
                         : "text-[var(--chat-title)] hover:bg-[var(--panel)] hover:text-[var(--txt)]"
                     }`}
                     onClick={() => onOpenRuns(routine.id)}
-                    title={`${runs.length ? `${runs.length} run${runs.length > 1 ? "s" : ""}` : "No runs yet"}${routine.enabled ? "" : " · paused"}`}
+                    title={`${labels.has(routine.id) ? routine.prompt + " · " : ""}${runs.length ? `${runs.length} run${runs.length > 1 ? "s" : ""}` : "No runs yet"}${routine.enabled ? "" : " · paused"}`}
                   >
                     {/* A dot means running, nothing else — a permanent one would read
                         as "this is going" on a routine that is merely scheduled. */}
                     {running && <span className="mr-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--txt-dim)] animate-pulse" />}
-                    <span className={`flex-1 truncate ${routine.enabled ? "" : "opacity-50"}`}>{routine.name}</span>
+                    <span className={`flex-1 truncate ${routine.enabled ? "" : "opacity-50"}`}>{labels.get(routine.id) ?? routine.name}</span>
                     {runs.length > 0 && (
                       <span className="ml-1.5 text-xs text-[var(--txt-faint)]">{runs.length}</span>
                     )}

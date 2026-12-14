@@ -221,6 +221,20 @@ export interface Routine {
   enabled: boolean;
 }
 
+export function routineLabels(routines: Routine[]) {
+  const groups = new Map<string, Routine[]>();
+  for (const r of routines) {
+    const key = r.name.trim().toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(r);
+  }
+  const labels = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length > 1) group.forEach((r, i) => labels.set(r.id, `${r.name} (${i + 1})`));
+  }
+  return labels;
+}
+
 export function scheduleLabel(r: Routine): string {
   const s = r.schedule;
   if (!s || s.kind === "interval") return `every ${s ? s.everyMinutes : r.everyMinutes}m`;
