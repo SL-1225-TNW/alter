@@ -2955,7 +2955,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             <div className="min-h-full flex flex-col items-center justify-center text-center px-8 py-4">
               <Logo size={32} />
               <h1 className="mt-5 max-w-full [overflow-wrap:anywhere] text-[1.75rem] font-semibold tracking-tight text-[var(--txt)]">{cwd ? `Work in ${cwd.split("/").pop()}` : "What would you like to work on?"}</h1>
-              <p className="mt-2 text-sm text-[var(--txt-faint)] max-w-md break-all leading-relaxed">
+              <p className="mt-2 text-sm text-[var(--txt-faint)] max-w-md [overflow-wrap:anywhere] leading-relaxed">
                 {setupNeeded ? "Connect a model to start your first chat." : cwd ? cwd : "Attach a folder to work with local files, or start a chat below."}
               </p>
               {!setupNeeded ? (
