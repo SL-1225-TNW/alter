@@ -153,7 +153,7 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
         >
           Open in browser
         </button>
-        <PanelClose onClose={onClose} label="Close browser pane" hint="Hide this panel. The browser keeps running." />
+        <PanelClose onClose={onClose} label="Close browser pane" hint="Close the browser. If a chat is still running, it closes when the chat is done." />
       </div>
       <div className="relative min-h-0 flex-1 overflow-auto bg-[var(--panel)]">
         {state === "live" && shot && (

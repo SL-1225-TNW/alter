@@ -3921,6 +3921,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           onClose={() => {
             paneDismissed.current = true;
             setBrowserPane(false);
+            void invoke("agent_browser_close").catch(() => {});
           }}
         />
       )}

@@ -6,7 +6,7 @@ use tauri::Manager;
 
 pub const CDP_PORT: u16 = 9333;
 const PLAYWRIGHT_MCP: &str = "@playwright/mcp@0.0.83";
-const IDLE_SECS: u64 = 300;
+const IDLE_SECS: u64 = 120;
 static LAST_USE: AtomicU64 = AtomicU64::new(0);
 
 fn now() -> u64 {
@@ -237,6 +237,19 @@ fn close_spare_blanks() {
 pub fn stop_headless() {
     if is_up() && headless() {
         stop_running();
+    }
+}
+
+pub fn stop() {
+    if is_up() {
+        stop_running();
+    }
+}
+
+#[tauri::command]
+pub fn agent_browser_close(app: tauri::AppHandle) {
+    if !crate::updater::busy(&app) {
+        stop_headless();
     }
 }
 

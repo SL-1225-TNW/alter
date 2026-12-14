@@ -3298,6 +3298,7 @@ pub fn run() {
             browser::browser_screenshot,
             browser::browser_close,
             agent_browser::agent_browser_open,
+            agent_browser::agent_browser_close,
             claude_mcp_servers,
             app_update,
             app_version_info,
@@ -3327,7 +3328,7 @@ pub fn run() {
                     _ = term.recv() => {}
                     _ = hup.recv() => {}
                 }
-                agent_browser::stop_headless();
+                agent_browser::stop();
                 children::kill_all();
                 std::process::exit(0);
             });
@@ -3432,6 +3433,6 @@ pub fn run() {
 fn shutdown(app: &tauri::AppHandle) {
     bridge::kill_all_agents(app);
     peers::stop();
-    agent_browser::stop_headless();
+    agent_browser::stop();
     children::kill_all();
 }
