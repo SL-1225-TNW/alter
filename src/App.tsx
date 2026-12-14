@@ -277,6 +277,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   // Selecting or starting a chat must also leave whatever page (routines/settings/
   // skills) is open — otherwise the chat changes underneath a hidden main view.
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
+  const draftKey = activeId ?? `new:${draftProjectId ?? activeProjectId ?? ""}`;
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
   const [newChatKey, setNewChatKey] = useState(0);
   const openChat = (id: string | null) => {
     if (id === null) setNewChatKey((n) => n + 1);
@@ -384,7 +387,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     });
   }, [projectFolder]);
   const [fileReads, setFileReads] = useState<Record<string, number>>({});
-  const readingFiles = fileReads[activeId ?? "new"] ?? 0;
+  const readingFiles = fileReads[draftKey] ?? 0;
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dropping, setDropping] = useState(false);
   const [browserPane, setBrowserPane] = useState(false);
@@ -834,7 +837,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       else if (view === "settings") document.querySelector<HTMLButtonElement>('[aria-label="Settings"] nav [aria-current="page"]')?.focus();
     }
   }, [showPalette]);
-  const shownChatRef = useRef(activeId);
+  const shownChatRef = useRef(draftKey);
   const settledRef = useRef(active?.messages.length ?? 0);
   const settledFor = useRef(activeId);
   if (settledFor.current !== activeId) {
@@ -843,12 +846,12 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   }
   const fadeIn = (i: number) => (i >= settledRef.current ? "animate-fade-up" : "");
   useLayoutEffect(() => {
-    const prev = shownChatRef.current ?? "new";
-    const next = activeId ?? "new";
+    const prev = shownChatRef.current;
+    const next = draftKey;
     if (prev === next) return;
-    shownChatRef.current = activeId;
+    shownChatRef.current = next;
     setFinding(false);
-    if (prev !== "new") recentChats.current = [prev, ...recentChats.current.filter((id) => id !== prev)].slice(0, 50);
+    if (!prev.startsWith("new:")) recentChats.current = [prev, ...recentChats.current.filter((id) => id !== prev)].slice(0, 50);
     draftsRef.current[prev] = liveDraftRef.current;
     const saved = draftsRef.current[next];
     delete draftsRef.current[next];
@@ -861,7 +864,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       el.scrollTop = top ?? el.scrollHeight;
       setFarFromBottom(el.scrollHeight - el.clientHeight - el.scrollTop > 400);
     }
-  }, [activeId]);
+  }, [draftKey]);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
@@ -2168,7 +2171,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
 
   const onFiles = async (files: FileList | null) => {
     if (!files) return;
-    const destination = activeId ?? "new";
+    const destination = draftKey;
     const report = (message: string) => {
       if (activeId) setConvError(activeId, message);
       else if (!activeIdRef.current) setError(message);
@@ -2176,7 +2179,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     setFileReads(counts => ({ ...counts, [destination]: (counts[destination] ?? 0) + 1 }));
     try {
       const next = await readFiles(Array.from(files), report);
-      if ((activeIdRef.current ?? "new") === destination) setAttachments((prev) => [...prev, ...next]);
+      if (draftKeyRef.current === destination) setAttachments((prev) => [...prev, ...next]);
       else {
         const draft = draftsRef.current[destination] ?? { input: "", attachments: [], quote: null };
         draftsRef.current[destination] = { ...draft, attachments: [...draft.attachments, ...next] };
