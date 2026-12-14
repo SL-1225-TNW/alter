@@ -1,3 +1,4 @@
+import { activityLabel, stepSummary } from "./lib/activity";
 import { bridgeChats, bridgePair, bridgeFollowUp, startBridgeRound, type BridgeRound } from "./lib/agentBridge";
 import { chatContext, sidebarProject, sidebarShowsFolder } from "./lib/chatProject";
 import NavigationRail from "./components/NavigationRail";
@@ -61,17 +62,20 @@ function ToolSteps({ lines, live }: { lines: string[]; live: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(50);
   const count = lines.length;
+  const summary = useMemo(() => {
+    const completed = live ? lines.slice(0, -1) : lines;
+    return completed.length ? stepSummary(completed) : "Show activity";
+  }, [live, lines]);
   if (!count) return null;
   return (
     <div className="text-[0.8125rem] leading-[1.5] text-[var(--txt-dim)]">
       <button
         aria-expanded={expanded}
+        aria-label={live ? (expanded ? "Hide steps" : "Show steps") : `${count} ${count === 1 ? "step" : "steps"}`}
         onClick={() => setExpanded(!expanded)}
         className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 text-left hover:text-[var(--txt)]"
       >
-        <span className="shrink-0 font-medium">
-          {live ? (expanded ? "Hide steps" : "Show steps") : `${count} ${count === 1 ? "step" : "steps"}`}
-        </span>
+        <span className="truncate">{summary}</span>
         <span className={`shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}><IconChevronRight /></span>
       </button>
       {expanded && (
@@ -1309,7 +1313,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     }
     lastActivity.current[convId] = startedAt;
     let lastPhase = "";
-    const progress = (step: string, count = false) => {
+    const progress = (detail: string, count = false) => {
+      const step = activityLabel(detail);
       lastActivity.current[convId!] = Date.now();
       if (!count && lastPhase === step) return;
       lastPhase = step;

@@ -83,6 +83,8 @@ Send becomes available when the file finishes loading. Other chats remain availa
 
 ## Long runs
 
+The status line and sidebar show short actions such as “Running a command”. Expand the activity summary in chat to see the individual steps and command excerpts.
+
 A turn has no step or time limit, for Claude Code, Codex and HTTP models alike. It runs until the model is done or you press Stop. Long HTTP model runs may take many tool steps, but they are supported; the UI does not require switching to Claude Code. For HTTP models Alter also:
 
 - shortens older tool outputs and removes older call/result groups when needed, keeping at least the latest eight outputs
