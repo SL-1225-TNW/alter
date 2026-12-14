@@ -40,12 +40,19 @@ const assert = require("node:assert/strict");
         const CHATS =`).replace("log.push(cmd);", `
           log.push(cmd);
           if (cmd === "save_attachment" && window.blockAttachment) await new Promise(r => window.resume = r);
+          if (cmd === "save_conversations") {
+            for (const [, raw] of args.changed) {
+              const chat = JSON.parse(raw);
+              if (chat.messages.some(m => m.content === "Queued question")) window.saved = chat.messages;
+            }
+          }
           if (cmd === "stream_chat") (window.requests ??= []).push(JSON.parse(args.body).messages.at(-1));
         `);
       await route.fulfill({ response, body });
     });
     await page.goto(server.resolvedUrls.local[0]);
     await first.click();
+    assert.equal(await page.locator("time[data-message-time]").count(), 0);
     await box.fill("Review the redirect tomorrow");
     await button("Attach or schedule").click();
     await button("Send later").click();
@@ -112,6 +119,31 @@ const assert = require("node:assert/strict");
     const sent = await page.evaluate(() => window.requests.map(r => r.content));
     assert.deepEqual(sent.map(parts => parts[0].text), ["demo stream", "Queued question"]);
     for (const parts of sent) assert.match(parts[1].image_url.url, /^data:image\/png;base64,/);
+    await page.waitForFunction(() => window.saved?.at(-1)?.role === "assistant" && window.saved.at(-1).content);
+    const stamps = await page.evaluate(() => window.saved.slice(2).filter(m => m.role !== "tool").map(m => m.createdAt));
+    assert.ok(stamps.length >= 4 && stamps.every(Number.isFinite));
+    await first.click();
+    await box.focus();
+    await page.mouse.move(0, 0);
+    for (const role of ["user", "assistant"]) {
+      const message = page.locator(`[data-chat-message="${role}"]`).last();
+      const time = message.locator("time[data-message-time]");
+      const copy = message.getByRole("button", { name: "Copy message", exact: true });
+      await time.waitFor();
+      await page.waitForFunction(el => getComputedStyle(el).opacity === "0", await time.elementHandle());
+      const before = await copy.boundingBox();
+      await message.hover();
+      await page.waitForFunction(el => getComputedStyle(el).opacity === "1", await time.elementHandle());
+      assert.deepEqual(await copy.boundingBox(), before);
+      await page.mouse.move(0, 0);
+      await page.waitForFunction(el => getComputedStyle(el).opacity === "0", await time.elementHandle());
+      await copy.focus();
+      await page.waitForFunction(el => getComputedStyle(el).opacity === "1", await time.elementHandle());
+      assert.ok(await time.evaluate(el => el.title && el.textContent === new Date(el.dateTime).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })));
+      assert.ok(stamps.includes(Date.parse(await time.getAttribute("datetime"))));
+      await box.focus();
+    }
+    await second.click();
     const confirm = page.getByRole("alertdialog");
     const openDelete = async () => {
       await first.hover();
@@ -135,7 +167,7 @@ const assert = require("node:assert/strict");
     await page.keyboard.press("Enter");
     await first.waitFor({ state: "hidden" });
     assert.deepEqual(errors, []);
-    console.log("Edit, IME, quote, attachment, progress and background queue checks passed");
+    console.log("Edit, IME, quote, attachment, progress, timestamps and background queue checks passed");
   } finally {
     await browser?.close();
     await server.close();

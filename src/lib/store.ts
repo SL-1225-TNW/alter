@@ -15,6 +15,7 @@ export interface Attachment {
 }
 
 export interface Message {
+  createdAt?: number;
   localReply?: "codex" | "claude";
   role: "user" | "assistant" | "system" | "tool";
   content: string;

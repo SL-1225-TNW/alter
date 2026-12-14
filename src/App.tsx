@@ -6,7 +6,7 @@ import { deliverPeer, lastPeerInput, PeerEvent, peerStatus, receivePeer } from "
 import FindInChat from "./components/FindInChat";
 import { routineState } from "./lib/routineState";
 import { continuation } from "./lib/continuation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import AskCard from "./components/AskCard";
 import SettingsPanel, { SettingsTab } from "./components/SettingsPanel";
@@ -36,6 +36,26 @@ function extractArtifacts(content: string): ArtifactType[] {
   while ((m = re.exec(content))) arts.push({ lang: m[1].toLowerCase(), code: m[2].trim() });
   return arts;
 }
+
+const messageClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const messageDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const MessageTime = memo(function MessageTime({ at }: { at?: number }) {
+  if (!at || !Number.isFinite(new Date(at).getTime())) return null;
+  const label = messageDate.format(at);
+  return (
+    <time
+      data-message-time
+      dateTime={new Date(at).toISOString()}
+      title={label}
+      aria-label={label}
+      className="mx-0.5 select-none whitespace-nowrap text-xs tabular-nums text-[var(--txt-dim)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+    >
+      {messageClock.format(at)}
+    </time>
+  );
+});
+
+const assistantMessage = (content: string, createdAt = Date.now()): Message => ({ role: "assistant", content, createdAt });
 
 function ToolSteps({ lines, live }: { lines: string[]; live: boolean }) {
   const [expanded, setExpanded] = useState(false);
@@ -105,7 +125,7 @@ function groupMessages(messages: Message[], streaming = false): RenderItem[] {
     if (m.role === "assistant" && !m.content && !m.peer && !m.handoff) return;
     const last = items[items.length - 1];
     if (plainReply(m) && last && last.kind === "msg" && plainReply(last.m)) {
-      last.m = { ...last.m, content: [last.m.content, m.content].filter(Boolean).join("\n\n") };
+      last.m = { ...last.m, createdAt: m.createdAt, content: [last.m.content, m.content].filter(Boolean).join("\n\n") };
       last.i = i;
       return;
     }
@@ -1240,7 +1260,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
 
     const cut = opts?.text === undefined && editAt ? editAt.idx : null;
     if (cut !== null && editAt) restoreDraft(editAt.original);
-    const userMsg: Message = { role: "user", content: shown, attachments: atts.length ? atts : undefined, quote: q ?? undefined, hidden: opts?.hidden, peerPrompt: !!opts?.onPeerReply || undefined };
+    const userMsg: Message = { role: "user", createdAt: Date.now(), content: shown, attachments: atts.length ? atts : undefined, quote: q ?? undefined, hidden: opts?.hidden, peerPrompt: !!opts?.onPeerReply || undefined };
     let priorMessages = opts?.historyOverride ?? (conversations.find((c) => c.id === convId)?.messages ?? []).slice(0, cut ?? undefined);
     updateConversation(convId, (c) => ({
       ...c,
@@ -1432,7 +1452,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             progress("Writing response");
             updateConversation(convId!, (c) => ({
               ...c,
-              messages: [...c.messages.slice(0, -1), { role: "assistant", content: partial }],
+              messages: [...c.messages.slice(0, -1), assistantMessage(partial, c.messages[c.messages.length - 1]?.createdAt)],
             }));
         };
         const writeStep = (label: string) => {
@@ -1474,7 +1494,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             priorConv?.bridge?.room,
             setCodexUsage
           );
-          const reply: Message = { role: "assistant", content: r.content, localReply: "codex" };
+          const reply: Message = { ...assistantMessage(r.content), localReply: "codex" };
           updateConversation(convId, (c) => ({
             ...c,
             codexThreadId: r.threadId ?? c.codexThreadId,
@@ -1517,7 +1537,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           priorConv?.bridge?.room,
           setClaudeUsage
         );
-        const reply: Message = { role: "assistant", content, localReply: "claude" };
+        const reply: Message = { ...assistantMessage(content), localReply: "claude" };
         updateConversation(convId, (c) => ({
           ...c,
           claudeSessionId: sessionId ?? c.claudeSessionId,
@@ -1552,7 +1572,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       roundPartial = partial;
       updateConversation(convId!, (c) => ({
         ...c,
-        messages: [...c.messages.slice(0, -1), { role: "assistant", content: partial }],
+        messages: [...c.messages.slice(0, -1), assistantMessage(partial, c.messages[c.messages.length - 1]?.createdAt)],
       }));
     };
     const streamController = new AbortController();
@@ -1641,7 +1661,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             payload.push({ role: "assistant", content: partial });
             updateConversation(convId, (c) => ({
               ...c,
-              messages: [...c.messages.slice(0, -1), { role: "assistant", content: partial }, { role: "assistant", content: "" }],
+              messages: [...c.messages.slice(0, -1), assistantMessage(partial), { role: "assistant", content: "" }],
             }));
           }
           payload.push({ role: "user", content: "The response stream broke before completion. No tools from that response ran. Resume at the interruption, using smaller calls. Do not repeat earlier completed work or bypass any required approval." });
@@ -1665,7 +1685,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
               : "Resume the original task from the latest results. Take the next authorized step if work remains. If finished, give the verified outcome. Stop for missing permissions, decisions or blockers. Do not repeat completed actions." });
             updateConversation(convId, (c) => ({
               ...c,
-              messages: [...c.messages.slice(0, -1), ...(result.content ? [{ role: "assistant", content: result.content } as Message] : []), { role: "assistant", content: "" } as Message],
+              messages: [...c.messages.slice(0, -1), ...(result.content ? [assistantMessage(result.content)] : []), { role: "assistant", content: "" } as Message],
             }));
             continue;
           }
@@ -1686,7 +1706,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           ...c,
           messages: [
             ...c.messages.slice(0, -1),
-            ...(result.content ? [{ role: "assistant", content: result.content } as Message] : []),
+            ...(result.content ? [assistantMessage(result.content)] : []),
             { role: "tool", content: activity } as Message,
             { role: "assistant", content: "" } as Message,
           ],
@@ -1796,7 +1816,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       if (interrupted) {
         updateConversation(convId, (c) => {
           const msgs = c.messages.slice(0, -1);
-          if (full) msgs.push({ role: "assistant", content: full });
+          if (full) msgs.push(assistantMessage(full));
           msgs.push({ role: "tool", content: "▸ Interrupted" } as Message);
           return { ...c, messages: msgs };
         });
@@ -1821,7 +1841,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       const { clean, found } = extractMemories(full);
       updateConversation(convId, (c) => {
         const msgs = c.messages.slice(0, -1);
-        if (clean || full) msgs.push({ role: "assistant", content: clean || full, ...(deadEnd ? { needsClaudeCode: true } : {}) });
+        if (clean || full) msgs.push({ ...assistantMessage(clean || full), ...(deadEnd ? { needsClaudeCode: true } : {}) });
         return { ...c, messages: msgs };
       });
       if (found.length && !controller.signal.aborted) {
@@ -2189,7 +2209,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     const timer = setInterval(async () => {
       try {
         const raw = await invoke<string>("take_routine_results");
-        const results: { routineId?: string; name: string; prompt: string; content: string; at: number }[] = JSON.parse(raw);
+        const results: { routineId?: string; name: string; prompt: string; content: string; at: number; startedAt?: number; finishedAt?: number }[] = JSON.parse(raw);
         if (!results.length) return;
         setConversations((prev) => [
           ...results.map((r) => {
@@ -2202,8 +2222,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
               model: rt?.model,
               routineId: r.routineId ?? rt?.id,
               messages: [
-                { role: "user", content: r.prompt } as Message,
-                { role: "assistant", content: r.content } as Message,
+                { role: "user", content: r.prompt, createdAt: r.startedAt } as Message,
+                { role: "assistant", content: r.content, createdAt: r.finishedAt } as Message,
               ],
             };
           }),
@@ -2375,6 +2395,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   };
   const summaryMessage = (summary: string): Message => ({
     role: "assistant",
+    createdAt: Date.now(),
     content: `**Context compacted.** The next turn starts from this summary.\n\n${summary}`,
     summary,
   });
@@ -3032,7 +3053,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                           )}
                         </p>
                       )}
-                      <div className="flex justify-end gap-1">
+                      <div className="flex items-center justify-end gap-1">
+                        <MessageTime at={m.createdAt} />
                         {m.content && <CopyIconButton text={m.content} />}
                         <button
                           type="button"
@@ -3079,6 +3101,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                           )}
                         </>
                       ) : null}
+                      {!m.content && m.peer && <MessageTime at={m.createdAt} />}
                       {m.content && (
                         <>
                         {m.needsClaudeCode && ccConn && (
@@ -3091,6 +3114,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                         )}
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 select-none">
                           <CopyIconButton text={m.content} />
+                          <MessageTime at={m.createdAt} />
                           {extractArtifacts(m.content).map((a, k) => (
                             <button
                               key={k}

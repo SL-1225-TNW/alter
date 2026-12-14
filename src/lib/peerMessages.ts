@@ -23,7 +23,7 @@ export function receivePeer(
   const matches = fromPid ? chats.filter((c) => c.peer?.pid === fromPid) : [];
   if (msgId && matches.some((c) => c.messages.some((m) => m.peer?.dir === "in" && m.peer.msgId === msgId))) return chats;
   const hit = matches.sort((a, b) => (b.peer!.sentAt ?? 0) - (a.peer!.sentAt ?? 0))[0];
-  const msg: Message = { role: "assistant", content, attachments, peer: { pid: fromPid ?? 0, name: fromName, dir: "in", msgId: msgId || id } };
+  const msg: Message = { role: "assistant", createdAt: Date.now(), content, attachments, peer: { pid: fromPid ?? 0, name: fromName, dir: "in", msgId: msgId || id } };
   if (!hit) return [{ id, title: fromName, unread: true, messages: [msg], createdAt: Date.now(), peer: { pid: fromPid ?? 0, name: fromName } }, ...chats];
   return chats.map((c) => c.id !== hit.id ? c : {
     ...c, unread: c.id !== focused, peer: { ...c.peer!, name: fromName },
@@ -55,7 +55,7 @@ export async function deliverPeer(
     peer: c.peer?.pid === peer.pid ? { ...c.peer, sentAt: Date.now() } : c.peer,
     messages: source
       ? c.messages.map((m) => m === source ? { ...m, sentTo: tag } : m)
-      : appendPeer(c.messages, { role: "user", content: text, attachments: attachments.length ? attachments : undefined, peer: { ...tag, dir: "out" } }, streaming),
+      : appendPeer(c.messages, { role: "user", createdAt: Date.now(), content: text, attachments: attachments.length ? attachments : undefined, peer: { ...tag, dir: "out" } }, streaming),
   }));
   try {
     if (!peer.pid) throw new Error("Choose a running session with @ before replying.");

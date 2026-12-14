@@ -4,7 +4,7 @@ import { IconArrowUp, IconClose, IconSearch } from "./Icons";
 function messageText(el: HTMLElement): string {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
-      node.parentElement?.closest("button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+      node.parentElement?.closest("button, time[data-message-time]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
   let text = "";
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {

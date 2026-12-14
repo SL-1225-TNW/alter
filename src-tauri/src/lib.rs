@@ -2475,11 +2475,13 @@ async fn run_due_routines(dir: &std::path::Path) {
             continue;
         }
 
+        let started_at = now_millis();
         let content = match complete_once(base_url.into(), api_key.into(), model.into(), system.clone(), prompt.into()).await {
             Ok(text) if !text.trim().is_empty() => text,
             Ok(_) => "(routine error: the model returned an empty response)".to_string(),
             Err(e) => format!("(routine error: {e})"),
         };
+        let finished_at = now_millis();
         let _lock = ROUTINE_RESULTS.lock().unwrap_or_else(|e| e.into_inner());
         runs[id] = serde_json::json!(now);
 
@@ -2488,7 +2490,8 @@ async fn run_due_routines(dir: &std::path::Path) {
         let mut results: serde_json::Value = serde_json::from_str(&results_raw).unwrap_or(serde_json::json!([]));
         if let Some(arr) = results.as_array_mut() {
             arr.push(serde_json::json!({
-                "routineId": id, "name": name, "prompt": prompt, "content": content, "at": now
+                "routineId": id, "name": name, "prompt": prompt, "content": content, "at": now,
+                "startedAt": started_at, "finishedAt": finished_at
             }));
         }
         let _ = replace_storage_file(&results_path, results.to_string().as_bytes());
