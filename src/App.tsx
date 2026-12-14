@@ -277,7 +277,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   // Selecting or starting a chat must also leave whatever page (routines/settings/
   // skills) is open — otherwise the chat changes underneath a hidden main view.
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
+  const [newChatKey, setNewChatKey] = useState(0);
   const openChat = (id: string | null) => {
+    if (id === null) setNewChatKey((n) => n + 1);
     setDraftProjectId(null);
     setActiveId(id);
     setView("chat");
@@ -2832,6 +2834,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         onSelectProject={selectProject}
         onNewProject={newProject}
         onMoveToProject={(id, projectId) => updateConversation(id, (c) => ({ ...c, projectId: projectId ?? undefined }))}
+        newChatKey={newChatKey}
         onSelect={openChat}
         onNew={() => openChat(null)}
         onNewIn={(projectId, dir) => {
