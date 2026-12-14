@@ -433,6 +433,11 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const compactSplit = narrowSplit && !!(artifact || browserPane || selectedRoutine || tasksOpen);
   const hideSidebar = sidebarHidden || compactSplit;
   const paneDismissed = useRef(false);
+  const closeBrowserPane = () => {
+    paneDismissed.current = true;
+    setBrowserPane(false);
+    void invoke("agent_browser_close").catch(() => {});
+  };
   const [jobs, setJobs] = useState<Record<string, { since: number; step?: string; steps?: number }>>({});
   const [now, setNow] = useState(Date.now());
   const dragDepth = useRef(0);
@@ -2993,13 +2998,11 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           {settings.agentBrowser !== false && (
             <button
               onClick={() => {
-                const open = !browserPane;
-                paneDismissed.current = !open;
-                if (open) {
-                  setRunsRoutineId(null);
-                  setArtifact(null);
-                }
-                setBrowserPane(open);
+                if (browserPane) return closeBrowserPane();
+                paneDismissed.current = false;
+                setRunsRoutineId(null);
+                setArtifact(null);
+                setBrowserPane(true);
               }}
               className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] font-medium transition-colors ${browserPane ? "bg-[var(--panel-2)] text-[var(--txt)]" : "text-[var(--txt-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--txt)]"}`}
               title={browserPane ? "Close the agent browser" : "Open the agent browser beside this chat"}
@@ -3619,7 +3622,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 </div>
               );
             })()}
-            <div className="chat-composer rounded-[20px] border border-[var(--bd)] bg-[var(--composer)] transition-colors">
+            <div className="chat-composer relative rounded-[20px] border border-[var(--bd)] bg-[var(--composer)] transition-colors">
               {readingFiles > 0 && <p role="status" className="px-4 pt-2 text-[0.8125rem] text-[var(--txt-dim)]">Reading attachment…</p>}
               {attachments.length > 0 && (
                 <div className="flex max-h-[24vh] flex-wrap gap-3 overflow-y-auto px-4 pt-4 pb-1">
@@ -3802,7 +3805,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 className="relative w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-[1.5] focus:outline-none placeholder:text-[var(--txt-faint)]"
               />
               </div>
-              <div className="relative flex min-w-0 items-center gap-0.5 px-2 pb-2 text-[0.8125rem]">
+              <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 text-[0.8125rem]">
                 <ChatPopover trigger={<IconPlus />} position="left" label="Attach or schedule">
                   {(close) => <>
                     <button onClick={() => { close(); fileInputRef.current?.click(); }}
@@ -3972,13 +3975,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       {tasksOpen && <TasksPanel key={activeId} tasks={tasks} onClear={clearTasks} onClose={() => showTasks(false)} />}
       {artifact && <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />}
       {browserPane && !artifact && (
-        <BrowserPane
-          onClose={() => {
-            paneDismissed.current = true;
-            setBrowserPane(false);
-            void invoke("agent_browser_close").catch(() => {});
-          }}
-        />
+        <BrowserPane onClose={closeBrowserPane} />
       )}
       {(() => {
         const routine = selectedRoutine;
