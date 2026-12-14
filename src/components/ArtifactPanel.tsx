@@ -1,3 +1,4 @@
+import ResizablePane from "./ResizablePane";
 import PanelClose, { panelAction } from "./PanelClose";
 import { CopyIconButton } from "./CopyButton";
 import { useState } from "react";
@@ -16,7 +17,7 @@ export default function ArtifactPanel({ artifact, onClose }: { artifact: Artifac
       : artifact.code;
 
   return (
-    <aside className="artifact-pane w-[45%] min-w-[360px] shrink-0 flex flex-col border-l border-[var(--bd-soft)] bg-[var(--bg)]">
+    <ResizablePane name="artifact" className="artifact-pane flex flex-col border-l border-[var(--bd-soft)] bg-[var(--bg)]">
       <div className="flex items-center gap-1 h-12 px-2 shrink-0 border-b border-[var(--bd-soft)]">
         <span className="artifact-title ml-2 min-w-0 flex-1 truncate text-sm font-medium text-[var(--txt)]">Preview</span>
         <div className="mr-auto flex rounded-lg bg-[var(--panel)] p-0.5">
@@ -50,6 +51,6 @@ export default function ArtifactPanel({ artifact, onClose }: { artifact: Artifac
           </pre>
         )}
       </div>
-    </aside>
+    </ResizablePane>
   );
 }

@@ -1,3 +1,4 @@
+import ResizablePane from "./ResizablePane";
 import { IconChevronRight, IconReload } from "./Icons";
 import PanelClose from "./PanelClose";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -111,7 +112,7 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
   const nav = "flex [&_svg]:h-4 [&_svg]:w-4 h-7 w-7 items-center justify-center rounded-md text-[var(--txt-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--txt)] disabled:opacity-30";
 
   return (
-    <aside className="browser-pane flex w-[45%] min-w-[380px] shrink-0 flex-col border-l border-[var(--bd-soft)] bg-[var(--bg)]">
+    <ResizablePane name="browser" className="browser-pane flex flex-col border-l border-[var(--bd-soft)] bg-[var(--bg)]">
       <div className="browser-controls flex h-12 shrink-0 items-center gap-1 border-b border-[var(--bd-soft)] px-2">
         <button className={nav} disabled={state !== "live"} onClick={() => void act("pane_navigate", { action: "back" })} title="Back" aria-label="Back">
           <span className="rotate-180"><IconChevronRight /></span>
@@ -205,6 +206,6 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
       <p className={`shrink-0 border-t border-[var(--bd-soft)] px-3 py-1.5 text-xs ${actError ? "text-red-400" : "text-[var(--txt-faint)]"}`}>
         {actError || (state === "live" ? "Click the page to type or scroll. Shift + Tab returns to the toolbar." : "Live view of the agent browser.")}
       </p>
-    </aside>
+    </ResizablePane>
   );
 }
