@@ -565,6 +565,7 @@ mod peer_tests {
         ];
         assert!(send(&dir, 42, "test", "me", &files, "uds:example", "id".into()).is_err());
         assert!(server.accept().is_err());
+        fs::remove_file(server.local_addr().unwrap().as_pathname().unwrap()).unwrap();
         drop(server);
         assert!(send(&dir, 42, "test", "me", &files[..1], "uds:example", "id".into()).is_err());
         assert_eq!(fs::read_dir(base.path().join("file-transfers")).unwrap().count(), 0);
