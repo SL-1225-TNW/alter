@@ -1,3 +1,4 @@
+import { checkRelease } from "../lib/release";
 import PanelClose from "./PanelClose";
 import TextSize from "./TextSize";
 import CopyButton from "./CopyButton";
@@ -275,7 +276,7 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
   type VersionInfo = { root: string; head: string; version: string; releases: boolean };
   const [version, setVersion] = useState<VersionInfo | null>(null);
   const [updating, setUpdating] = useState(false);
-  const [updateNote, setUpdateNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [updateNote, setUpdateNote] = useState<{ ok: boolean; text: string; url?: string } | null>(null);
   const [updatePhase, setUpdatePhase] = useState("idle");
   useEffect(() => {
     void invoke<VersionInfo>("app_version_info").then(setVersion).catch(() => {});
@@ -300,7 +301,7 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
     setUpdateNote(null);
     try {
       if (version?.releases) {
-        await invoke("open_external", { url: "https://github.com/iamejaaz/alter/releases/latest" });
+        setUpdateNote(await checkRelease(version.version));
         return;
       }
       const installed = await invoke<string>("update_now");
@@ -551,16 +552,29 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
                     desc={
                       <>
                         {version.releases ? (
-                          <>Installed version {version.version}. Download the latest installer for your system from GitHub.</>
+                          <>Installed version {version.version}. Updates are installed manually from GitHub.</>
                         ) : (
                           <>Updates from <code className="text-xs">{version.root}</code>{version.head ? ` (checkout ${version.head})` : ""}.</>
                         )}
-                        {updateNote && <span className={`mt-1 block ${updateNote.ok ? "text-[var(--txt-dim)]" : "text-red-400"}`}>{updateNote.text}</span>}
+                        {updateNote && (
+                          <span role="status" className={`mt-1 block ${updateNote.ok ? "text-[var(--txt-dim)]" : "text-red-400"}`}>
+                            {updateNote.text}{" "}
+                            {updateNote.url && (
+                              <button
+                                className="text-[var(--txt)] underline underline-offset-2"
+                                onClick={() => void invoke("open_external", { url: updateNote.url })
+                                  .catch(() => setUpdateNote({ ...updateNote, ok: false, text: `Open this link in your browser: ${updateNote.url}` }))}
+                              >
+                                {updateNote.ok ? "Get installer" : "Open GitHub"}
+                              </button>
+                            )}
+                          </span>
+                        )}
                       </>
                     }
                     control={
                       <button onClick={() => void runUpdate()} disabled={updateBusy} className={`${action} disabled:opacity-60`}>
-                        {updateBusy ? updateLabel : version.releases ? "View releases" : "Update"}
+                        {updateBusy ? updateLabel : version.releases ? "Check for updates" : "Update"}
                       </button>
                     }
                   />

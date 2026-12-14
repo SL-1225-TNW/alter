@@ -30,7 +30,7 @@ The `.app` and `.dmg` land in `src-tauri/target/release/bundle/`. A Mac app inst
 
 ## Updating
 
-For downloaded copies, **Settings → General → View releases** opens the installer page on GitHub starting in v0.2.1. Earlier downloads may report a connection error when checking for an update. Go directly to [Releases](https://github.com/iamejaaz/alter/releases/latest). Compare the published version with the one installed, then quit Alter once your chats finish and install the new version.
+For downloaded copies, **Settings → General → Check for updates** compares your installed version with the latest public release. If a newer version is available, select **Get installer** to open that release on GitHub. Download the installer for your system. Wait for your chats to finish, then quit Alter and install the new version. Older versions may show **View releases** or you can [open the download page directly](https://github.com/iamejaaz/alter/releases/latest).
 
 For Mac builds installed from source, **Settings → General → Update** checks the Git checkout and builds the replacement. In development the button updates the checkout and Vite or Tauri reloads changes. The extension's **Update** button updates its own source checkout.
 
