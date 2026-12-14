@@ -281,6 +281,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   // Selecting or starting a chat must also leave whatever page (routines/settings/
   // skills) is open — otherwise the chat changes underneath a hidden main view.
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
+  const draftKey = activeId ?? `new:${draftProjectId ?? activeProjectId ?? ""}`;
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
   const [newChatKey, setNewChatKey] = useState(0);
   const openChat = (id: string | null) => {
     if (id === null) setNewChatKey((n) => n + 1);
@@ -385,7 +388,6 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const [pr, setPr] = useState<{ number: number; title: string; url: string } | null>(null);
   const [folder, setFolder] = useState<string | null>(() => localStorage.getItem("alter.folder"));
   const newProjectId = draftProjectId ?? activeProjectId;
-  const draftKey = activeId ?? `new:${newProjectId ?? ""}`;
   const projectFolder = projects.find((p) => p.id === newProjectId)?.folder || null;
   const lastProjectFolder = useRef({ id: newProjectId, folder: projectFolder });
   useEffect(() => {
@@ -2201,12 +2203,12 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     const destination = draftKey;
     const report = (message: string) => {
       if (activeId) setConvError(activeId, message);
-      else if (shownChatRef.current === destination) setError(message);
+      else if (draftKeyRef.current === destination) setError(message);
     };
     setFileReads(counts => ({ ...counts, [destination]: (counts[destination] ?? 0) + 1 }));
     try {
       const next = await readFiles(Array.from(files), report);
-      if (shownChatRef.current === destination) setAttachments((prev) => [...prev, ...next]);
+      if (draftKeyRef.current === destination) setAttachments((prev) => [...prev, ...next]);
       else {
         const draft = draftsRef.current[destination] ?? { input: "", attachments: [], quote: null };
         draftsRef.current[destination] = { ...draft, attachments: [...draft.attachments, ...next] };
