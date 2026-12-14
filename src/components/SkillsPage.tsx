@@ -87,7 +87,9 @@ export default function SkillsPage({ active, skills, onChange, onBack, embedded 
         const folder = e.slice(0, -1);
         try {
           const raw = await invoke<string>("read_file", { path: await join(dir, folder, "SKILL.md") });
-          out.push(parseSkillFile(raw, folder));
+          const skill = parseSkillFile(raw, folder);
+          const taken = out.some((f) => f.name.toLowerCase() === skill.name.toLowerCase());
+          out.push(taken ? { ...skill, name: `${skill.name} (${folder})` } : skill);
         } catch {}
       }
       setFound(out);
