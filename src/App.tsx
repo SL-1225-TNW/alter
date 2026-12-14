@@ -407,7 +407,6 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const hideSidebar = sidebarHidden || compactSplit;
   const paneDismissed = useRef(false);
   const [jobs, setJobs] = useState<Record<string, { since: number; step?: string; steps?: number }>>({});
-  const lastActivity = useRef<Record<string, number>>({});
   const [now, setNow] = useState(Date.now());
   const dragDepth = useRef(0);
   const [preview, setPreview] = useState<string | null>(null);
@@ -1311,11 +1310,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     if (room && !opts?.hidden) {
       bridgeRounds.current.set(room, startBridgeRound(bridgeRounds.current.get(room), startedAt));
     }
-    lastActivity.current[convId] = startedAt;
     let lastPhase = "";
     const progress = (detail: string, count = false) => {
       const step = activityLabel(detail);
-      lastActivity.current[convId!] = Date.now();
       if (!count && lastPhase === step) return;
       lastPhase = step;
       setJobs((all) => {
@@ -1339,7 +1336,6 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       setInflight(convId!, false);
       setStreamingIds((ids) => ids.filter((x) => x !== convId));
       delete abortsRef.current[convId!];
-      delete lastActivity.current[convId!];
       delete codexRunsRef.current[convId!];
       delete streamCtlsRef.current[convId!];
     };
@@ -3466,14 +3462,30 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
               const job = jobs[active.id];
               const ask = asks[active.id]?.[0];
               const status = ask ? (ask.questions ? "Waiting for your answer" : "Waiting for approval") : job?.step || "Thinking";
-              const quiet = Math.floor((now - (lastActivity.current[active.id] ?? now)) / 1000);
+              const showRunning = !ask && runningTasks > 0 && /^(Thinking|Running background task|Agent working|(?:Task|Agent) (?:finished|stopped|failed))$/.test(status);
+              const description = showRunning && runningTasks === 1 ? tasks.find(t => t.status === "running")?.desc : "";
+              const taskLabel = description && /^[\p{L}][\p{L}\p{N} ,.-]{2,68}$/u.test(description) && description.includes(" ")
+                ? description : `${runningTasks} ${runningTasks === 1 ? "task" : "tasks"} running`;
               const elapsed = Math.max(0, Math.floor((now - (job?.since ?? now)) / 1000));
               const duration = elapsed < 60 ? `${elapsed}s` : `${Math.floor(elapsed / 60)}m ${String(elapsed % 60).padStart(2, "0")}s`;
               return (
                 <div className="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1.5 text-[0.8125rem] text-[var(--txt-dim)]">
                   <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-indigo-500" />
-                  <span role="status" aria-live="polite" className="min-w-0 flex-[1_1_8rem] truncate" title={status}>{status}</span>
-                  {!ask && quiet >= 60 && <span className={`shrink-0 ${runningTasks ? "" : "text-amber-500"}`}>Last update {Math.floor(quiet / 60)}m ago</span>}
+                  <div className="min-w-0 flex-[1_1_8rem]">
+                    {showRunning ? (
+                      <button
+                        type="button"
+                        className="flex max-w-full items-center gap-1 rounded hover:text-[var(--txt)]"
+                        aria-label={tasksOpen ? "Hide task details" : "Show task details"}
+                        aria-expanded={tasksOpen}
+                        aria-controls={tasksOpen ? "background-tasks" : undefined}
+                        onClick={() => showTasks(!tasksOpen)}
+                      >
+                        <span className="truncate">{taskLabel}</span>
+                        <span aria-hidden="true" className={tasksOpen ? "rotate-90" : ""}><IconChevronRight /></span>
+                      </button>
+                    ) : <div role="status" aria-live="polite" className="truncate" title={status}>{status}</div>}
+                  </div>
                   <span aria-hidden="true" className="shrink-0 tabular-nums">{job?.steps ? `${job.steps} ${job.steps === 1 ? "step" : "steps"} · ` : ""}{duration}</span>
                   {compactSplit && queueButton}
                 </div>

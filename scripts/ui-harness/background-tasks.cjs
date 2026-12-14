@@ -84,6 +84,11 @@ const turn = [
     assert.equal(await tasks.textContent(), "Tasks2");
     await button("Close background tasks").click();
     await pane.waitFor({ state: "hidden" });
+    assert.equal(await button("Show task details").textContent(), "Check output");
+    await button("Show task details").click();
+    await pane.waitFor();
+    await button("Hide task details").click();
+    await pane.waitFor({ state: "hidden" });
     await page.getByText("Finished checking navigation.", { exact: true }).first().waitFor();
     assert.equal(await tasks.getAttribute("aria-expanded"), "false");
     await tasks.click();

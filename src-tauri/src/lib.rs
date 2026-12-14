@@ -2053,8 +2053,11 @@ async fn claude_code(
                 );
             }
             Err(_) => {
+                if last_output.elapsed().as_secs() >= 2 && matches!(p.child.try_wait(), Ok(Some(_))) && p.rx.is_empty() {
+                    guard.take();
+                    return Err("Claude Code exited before finishing. Check the saved steps before resuming.".into());
+                }
                 if !turn.awaiting.is_empty() {
-                    last_output = std::time::Instant::now();
                     continue;
                 }
                 let idle = last_output.elapsed().as_secs();

@@ -83,7 +83,7 @@ Send becomes available when the file finishes loading. Other chats remain availa
 
 ## Long runs
 
-The status line and sidebar show short actions such as “Running a command”. Expand the activity summary in chat to see the individual steps and command excerpts.
+The status line and sidebar show short actions such as “Running a command”. Click the task name or running task count above the composer to open or close task details. The timer shows total elapsed time. Alter asks agents to batch file searches. If Claude exits while another process keeps its output open, the chat reports the interruption so you can resume. Expand the activity summary in chat to see the individual steps and command excerpts.
 
 A turn has no step or time limit, for Claude Code, Codex and HTTP models alike. It runs until the model is done or you press Stop. Long HTTP model runs may take many tool steps, but they are supported; the UI does not require switching to Claude Code. For HTTP models Alter also:
 
