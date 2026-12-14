@@ -90,7 +90,7 @@ npm run ui-harness         # example chats and settings from scripts/ui-harness/
 npm run ui-harness:mine    # your own chats and settings, API keys replaced (exported to scripts/ui-harness/data, git ignored)
 ```
 
-Run `node scripts/ui-harness/bridge.cjs` with Playwright Chromium to replay a delayed paired review. The connector files in `skills/alter-bridge` come from Alter Bridge v1.8.2. The app extracts bridge.mjs, notify.mjs and inbox.mjs for paired chats. Direct Desktop delivery uses the standalone installation with its own WebSocket dependency. Keep the bundled modules and the extraction directory in `bridge_connector` in sync when updating.
+Run `node scripts/ui-harness/bridge.cjs` with Playwright Chromium to replay a delayed paired review. The connector comes from the `alter-bridge` package, installed from GitHub at the commit pinned in `package.json`. The app extracts bridge.mjs, notify.mjs and inbox.mjs for paired chats. Direct Desktop delivery uses the standalone installation with its own WebSocket dependency. To update the bridge, change the commit in `package.json` and run `npm install`. To try local bridge changes in dev mode, run `npm link` in your alter-bridge folder and `npm link alter-bridge` here.
 
 Run `node scripts/ui-harness/chat-drafts.cjs` to check chat switching, edit cancellation, queued attachments and scheduled messages.
 

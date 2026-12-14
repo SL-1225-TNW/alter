@@ -3222,9 +3222,9 @@ fn bridge_connector() -> Result<serde_json::Value, String> {
     let dir = data_dir().join("alter-bridge").join("1.8.2");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let files: &[(&str, &[u8])] = &[
-        ("notify.mjs", include_bytes!("../../skills/alter-bridge/notify.mjs")),
-        ("inbox.mjs", include_bytes!("../../skills/alter-bridge/inbox.mjs")),
-        ("bridge.mjs", include_bytes!("../../skills/alter-bridge/bridge.mjs")),
+        ("notify.mjs", include_bytes!("../../node_modules/alter-bridge/notify.mjs")),
+        ("inbox.mjs", include_bytes!("../../node_modules/alter-bridge/inbox.mjs")),
+        ("bridge.mjs", include_bytes!("../../node_modules/alter-bridge/bridge.mjs")),
     ];
     for &(name, body) in files {
         let path = dir.join(name);

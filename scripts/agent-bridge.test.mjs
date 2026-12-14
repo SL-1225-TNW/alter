@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const entry = fileURLToPath(new URL("../skills/alter-bridge/bridge.mjs", import.meta.url));
+const entry = fileURLToPath(new URL("../node_modules/alter-bridge/bridge.mjs", import.meta.url));
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "bridge-test-"));
   const env = { ...process.env, CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "", HOME: dir, USERPROFILE: dir };
@@ -92,7 +92,7 @@ test("concurrent sends, paging, restarts, CLI and expiry", { timeout: 8000 }, as
   assert.deepEqual(cli("codex", room, "read").messages, []);
 });
 
-import { notify, selectClaude } from "../skills/alter-bridge/notify.mjs";
+import { notify, selectClaude } from "../node_modules/alter-bridge/notify.mjs";
 
 test("Claude requires one exact active title before invoking the sender", async () => {
   const sessions = [{ name: "Search Plan" }, { name: "Search Plan 2" }, {}];
@@ -159,7 +159,7 @@ for (const origin of ["codex", "claude"]) {
     const peer = origin === "codex" ? "claude" : "codex";
     const path = join(dir, "bridge.mjs");
     copyFileSync(entry, path);
-    copyFileSync(new URL("../skills/alter-bridge/inbox.mjs", import.meta.url), join(dir, "inbox.mjs"));
+    copyFileSync(new URL("../node_modules/alter-bridge/inbox.mjs", import.meta.url), join(dir, "inbox.mjs"));
     writeFileSync(join(dir, "notify.mjs"), `
       import { openInbox } from "./inbox.mjs";
       export async function notify(role, title, room, invoke, after, reply) {
@@ -216,7 +216,7 @@ test("a waiting reader suppresses the reply alert without swallowing later repli
 
 test("busy Codex chats receive one compact notice per sender and destination", async t => {
   const { dir, cli, client } = setup(t);
-  const { enqueue } = await import("../skills/alter-bridge/inbox.mjs");
+  const { enqueue } = await import("../node_modules/alter-bridge/inbox.mjs");
   const root = join(dir, ".alter-bridge");
   const refs = [];
   const add = (room, source, chat, reply = false) => {
@@ -244,7 +244,7 @@ test("busy Codex chats receive one compact notice per sender and destination", a
 
 test("title and ID share one wake-up even during concurrent delivery", async t => {
   const { dir } = setup(t);
-  const { enqueue, openInbox, destination } = await import("../skills/alter-bridge/inbox.mjs");
+  const { enqueue, openInbox, destination } = await import("../node_modules/alter-bridge/inbox.mjs");
   const id = "00000000-1234-4000-a111-000000000001";
   const other = "00000000-1234-4000-a111-000000000002";
   const index = (...rows) => writeFileSync(join(dir, "session_index.jsonl"),
@@ -268,7 +268,7 @@ test("title and ID share one wake-up even during concurrent delivery", async t =
 
 test("a failed wake-up does not strand the next request", async t => {
   const { dir } = setup(t);
-  const { enqueue } = await import("../skills/alter-bridge/inbox.mjs");
+  const { enqueue } = await import("../node_modules/alter-bridge/inbox.mjs");
   await assert.rejects(enqueue(dir, "Plan", "Reviewer", {}, async () => { throw Error("failed"); }));
   assert.equal(await enqueue(dir, "Plan", "Reviewer", {}, async () => "queued"), "queued");
 });
@@ -277,7 +277,7 @@ test("Codex checks the first reply between polls without a stale queued notice",
   const { dir, cli, env } = setup(t);
   const path = join(dir, "bridge.mjs");
   copyFileSync(entry, path);
-  copyFileSync(new URL("../skills/alter-bridge/inbox.mjs", import.meta.url), join(dir, "inbox.mjs"));
+  copyFileSync(new URL("../node_modules/alter-bridge/inbox.mjs", import.meta.url), join(dir, "inbox.mjs"));
   writeFileSync(join(dir, "notify.mjs"), 'export async function notify() { return "queued"; }');
   const ask = execFileSync(process.execPath, [path, "codex", "--contact", "Review", "--reply-to", "Design", "First"], { env });
   const { room } = JSON.parse(ask);
@@ -311,7 +311,7 @@ for (const provider of ["codex", "claude"]) {
     const { dir, env } = setup(t);
     const path = join(dir, "bridge.mjs");
     copyFileSync(entry, path);
-    copyFileSync(new URL("../skills/alter-bridge/inbox.mjs", import.meta.url), join(dir, "inbox.mjs"));
+    copyFileSync(new URL("../node_modules/alter-bridge/inbox.mjs", import.meta.url), join(dir, "inbox.mjs"));
     writeFileSync(join(dir, "notify.mjs"), `
       export async function notify(sender, title, ref, invoke, after, reply, target) {
         return { sender, title, ref, after, reply, target };
