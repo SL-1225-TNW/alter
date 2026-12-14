@@ -26,7 +26,7 @@ import Logo from "./components/Logo";
 import ArtifactPanel, { Artifact as ArtifactType } from "./components/ArtifactPanel";
 import RunsPanel from "./components/RunsPanel";
 import CommandPalette, { Command } from "./components/CommandPalette";
-import { Chevron, IconArrowUp, IconChevronRight, IconClose, IconFolder, IconPaperclip, IconPencil, IconPlus, IconSidebar } from "./components/Icons";
+import { Chevron, IconArrowUp, IconChevronRight, IconClose, IconEye, IconFolder, IconGlobe, IconPaperclip, IconPencil, IconPlus } from "./components/Icons";
 
 const compactAction = "grid h-6 w-6 shrink-0 place-items-center rounded-md text-[var(--txt-faint)] transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--txt)]";
 
@@ -3055,7 +3055,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
               aria-pressed={browserPane}
               aria-label="Browser"
             >
-              <span className="rotate-180"><IconSidebar /></span> Browser
+              <span aria-hidden="true"><IconGlobe /></span> Browser
             </button>
           )}
         </header>
@@ -3279,7 +3279,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                               }}
                               className="flex min-h-6 items-center gap-1.5 rounded-md border border-[var(--bd)] bg-[var(--panel)] px-2 py-0.5 text-xs text-[var(--txt)] hover:bg-[var(--panel-2)] transition-colors"
                             >
-                              <span className="rotate-180" aria-hidden="true"><IconSidebar /></span> Preview {a.lang}{blocks.length > 1 && ` ${k + 1}`}
+                              <span aria-hidden="true"><IconEye /></span> Preview {a.lang}{blocks.length > 1 && ` ${k + 1}`}
                             </button>
                           ))}
                         </div>

@@ -140,6 +140,13 @@ export const IconGlobe = () => (
   </svg>
 );
 
+export const IconEye = () => (
+  <svg viewBox="0 0 24 24" className="h-4 w-4" {...s} strokeWidth={1.8}>
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+    <circle cx="12" cy="12" r="2.75" />
+  </svg>
+);
+
 export const IconClose = () => (
   <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" {...s}>
     <path d="m6 6 12 12M18 6 6 18" />
