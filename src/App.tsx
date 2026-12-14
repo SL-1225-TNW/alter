@@ -2257,6 +2257,12 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         const raw = await invoke<string>("take_routine_results");
         const results: { routineId?: string; name: string; prompt: string; content: string; at: number; startedAt?: number; finishedAt?: number }[] = JSON.parse(raw);
         if (!results.length) return;
+        setRoutines((prev) =>
+          prev.map((x) => {
+            const runs = results.filter((r) => (r.routineId ? r.routineId === x.id : r.name === x.name)).map((r) => r.startedAt ?? r.at);
+            return runs.length ? { ...x, lastRun: Math.max(x.lastRun ?? 0, ...runs) } : x;
+          })
+        );
         setConversations((prev) => [
           ...results.map((r) => {
             const rt = routinesRef.current.find((x) => r.routineId ? x.id === r.routineId : x.name === r.name);
@@ -3970,6 +3976,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           routines={routines}
           onRoutinesChange={setRoutines}
           onRunRoutine={(r) => {
+            setRoutines((prev) => prev.map((x) => (x.id === r.id ? { ...x, lastRun: Date.now() } : x)));
             setView("chat");
             void send({ text: r.prompt, forceNew: true, title: `⏱ ${r.name}`, routineId: r.id });
           }}
