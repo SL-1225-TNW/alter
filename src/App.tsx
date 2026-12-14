@@ -478,7 +478,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   };
   const runningTasks = tasks.filter(task => task.status === "running").length;
   const failedTasks = tasks.filter(task => task.status === "failed").length;
-  const tasksOpen = !!activeId && tasks.length > 0 && !artifact && !browserPane && !selectedRoutine && (taskPanels[activeId] ?? !narrowSplit);
+  const tasksOpen = !!activeId && tasks.length > 0 && !artifact && !browserPane && !selectedRoutine && !!taskPanels[activeId];
   const showTasks = (open: boolean) => {
     if (!activeId) return;
     if (open) {

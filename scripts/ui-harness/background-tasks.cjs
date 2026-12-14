@@ -65,6 +65,10 @@ const turn = [
     const box = page.getByLabel("Message Alter", { exact: true });
     await box.fill("Review keyboard navigation and run the tests.");
     await box.press("Enter");
+    await page.getByText("Review keyboard navigation", { exact: true }).first().waitFor();
+    assert.equal(await pane.count(), 0);
+    assert.equal(await tasks.getAttribute("aria-expanded"), "false");
+    await tasks.click();
     await pane.getByText("focus checks", { exact: true }).waitFor();
     await pane.getByText("All tests passed").waitFor();
     await pane.getByText("Check the configuration").waitFor();
