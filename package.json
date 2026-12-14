@@ -29,7 +29,7 @@
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^5.2.0",
-    "alter-bridge": "github:iamejaaz/alter-bridge#4c638d7c34fd76e9a14df66851ce0383bca56622",
+    "alter-bridge": "github:iamejaaz/alter-bridge#8a06d38246af4e32db3ae0d7dbfa4e5688c58cb4",
     "autoprefixer": "^10.4.19",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.4",
