@@ -97,9 +97,9 @@ const assert = require("node:assert/strict");
     const log = await page.evaluate(() => window.__HARNESS_LOG__);
     assert.deepEqual(log.filter(x => ["codex_chat", "claude_code", "stream_chat"].includes(x)), ["claude_code", "codex_chat"]);
     await page.reload();
-    await empty();
+    await check("Weekly report draft", ["Claude Code", "12% used", "18% used", "Read "], ["Codex", "37% used"]);
     assert.deepEqual(errors, []);
-    console.log("Passed usage readings, reset times, keyboard dismissal, chat isolation and restart.");
+    console.log("Passed usage readings, reset times, keyboard dismissal, chat isolation and keeping readings after a restart.");
   } finally {
     await browser?.close();
     await server.close();

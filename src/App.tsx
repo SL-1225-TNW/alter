@@ -113,6 +113,15 @@ function ToolSteps({ lines, notes, live, start, end }: { lines: string[]; notes:
 
 type RenderItem = { kind: "tools"; lines: string[]; notes: StepNote[]; key: string; live: boolean; start?: number; end?: number } | { kind: "msg"; m: Message; i: number } | { kind: "stopped"; key: string; index: number };
 
+const savedUsage = (name: string): UsageReading | undefined => {
+  try {
+    const value = JSON.parse(localStorage.getItem(`alter.usage.${name}`) ?? "null");
+    return value && typeof value.readAt === "number" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const plainReply = (m: Message) => m.role === "assistant" && !m.peer && !m.handoff && !m.summary && !m.needsClaudeCode && !m.sentTo;
 
 function groupMessages(messages: Message[], streaming = false): RenderItem[] {
@@ -271,8 +280,10 @@ import UsageDialog from "./components/UsageDialog";
 export default function App() {
   const [settings, setSettings] = useState<Settings>(() => storage.loadSettings());
   const [showUsage, setShowUsage] = useState(false);
-  const [codexUsage, setCodexUsage] = useState<UsageReading>();
-  const [claudeUsage, setClaudeUsage] = useState<UsageReading>();
+  const [codexUsage, setCodexUsage] = useState<UsageReading | undefined>(() => savedUsage("codex"));
+  const [claudeUsage, setClaudeUsage] = useState<UsageReading | undefined>(() => savedUsage("claude"));
+  useEffect(() => { if (codexUsage) localStorage.setItem("alter.usage.codex", JSON.stringify(codexUsage)); }, [codexUsage]);
+  useEffect(() => { if (claudeUsage) localStorage.setItem("alter.usage.claude", JSON.stringify(claudeUsage)); }, [claudeUsage]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>(() => storage.loadConversations());
   const [memories, setMemories] = useState<MemoryItem[]>(() => storage.loadMemories());

@@ -59,7 +59,7 @@ export default function UsageDialog({ provider, onClose }: { provider?: Provider
         {provider ? (
           <>
             <ProviderLimits {...provider} />
-            <p className="mt-3 text-xs leading-5 text-[var(--txt-dim)]">Limits update during chats and clear when Alter restarts.</p>
+            <p className="mt-3 text-xs leading-5 text-[var(--txt-dim)]">Limits update during chats. Alter shows the last reading until the next one.</p>
           </>
         ) : (
           <p className="mt-3 text-sm text-[var(--txt-dim)]">Usage limits are unavailable for this connection.</p>
