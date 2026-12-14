@@ -1,7 +1,7 @@
 import ResizablePane from "./ResizablePane";
 import { IconChevronRight, IconReload } from "./Icons";
 import PanelClose from "./PanelClose";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 interface Shot {
@@ -23,35 +23,62 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
   const [editing, setEditing] = useState(false);
   const [focused, setFocused] = useState(false);
   const [starting, setStarting] = useState(false);
-  const busy = useRef(false);
+  const afterInput = useRef<(() => void) | null>(null);
   const actions = useRef(Promise.resolve());
   const imgRef = useRef<HTMLImageElement>(null);
 
-  const refresh = useCallback(async () => {
-    if (busy.current || document.hidden) return;
-    busy.current = true;
-    try {
-      const s = await invoke<Shot>("pane_snapshot");
-      setShot(s);
-      setState("live");
-      setError("");
-    } catch (e) {
-      const msg = String(e);
-      if (msg.includes("not_running")) setState("off");
-      else {
-        setState("error");
-        setError(msg);
-      }
-    } finally {
-      busy.current = false;
-    }
-  }, []);
-
   useEffect(() => {
+    let timer: number | undefined;
+    let busy = false;
+    let pending = false;
+    let closed = false;
+    let activeUntil = 0;
+
+    const refresh = async () => {
+      window.clearTimeout(timer);
+      if (closed || document.hidden) return;
+      if (busy) {
+        pending = true;
+        return;
+      }
+      busy = true;
+      try {
+        const s = await invoke<Shot>("pane_snapshot");
+        if (closed) return;
+        setShot(s);
+        setState("live");
+        setError("");
+      } catch (e) {
+        if (closed || pending) return;
+        const msg = String(e);
+        if (msg.includes("not_running")) setState("off");
+        else {
+          setState("error");
+          setError(msg);
+        }
+      } finally {
+        busy = false;
+        if (!closed && !document.hidden) {
+          const delay = pending ? 0 : performance.now() < activeUntil ? 100 : 1000;
+          pending = false;
+          timer = window.setTimeout(refresh, delay);
+        }
+      }
+    };
+
+    afterInput.current = () => {
+      activeUntil = performance.now() + 1000;
+      void refresh();
+    };
+    document.addEventListener("visibilitychange", refresh);
     void refresh();
-    const t = setInterval(() => void refresh(), 1000);
-    return () => clearInterval(t);
-  }, [refresh]);
+    return () => {
+      closed = true;
+      afterInput.current = null;
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!editing && shot) setAddress(shot.url === "about:blank" ? "" : shot.url);
@@ -68,7 +95,7 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
     });
     actions.current = pending;
     return pending.then(() => {
-      if (actions.current === pending) void refresh();
+      if (actions.current === pending) afterInput.current?.();
     });
   };
 
