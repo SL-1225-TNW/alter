@@ -3067,12 +3067,12 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 setArtifact(null);
                 setBrowserPane(true);
               }}
-              className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] font-medium transition-colors ${browserPane ? "bg-[var(--panel-2)] text-[var(--txt)]" : "text-[var(--txt-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--txt)]"}`}
+              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${browserPane ? "bg-[var(--panel-2)] text-[var(--txt)]" : "text-[var(--txt-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--txt)]"}`}
               title={browserPane ? "Close the agent browser" : "Open the agent browser beside this chat"}
               aria-pressed={browserPane}
               aria-label="Browser"
             >
-              <span aria-hidden="true"><IconGlobe /></span> Browser
+              <span aria-hidden="true"><IconGlobe /></span>
             </button>
           )}
         </header>
