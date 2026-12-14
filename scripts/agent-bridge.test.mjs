@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const entry = fileURLToPath(new URL("../skills/alter-bridge/bridge.mjs", import.meta.url));
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "bridge-test-"));
-  const env = { ...process.env, CODEX_THREAD_ID: "", HOME: dir, USERPROFILE: dir };
+  const env = { ...process.env, CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "", HOME: dir, USERPROFILE: dir };
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   function client(role, ...args) {
     const child = spawn(process.execPath, [entry, role, ...args], { env });
@@ -124,20 +124,12 @@ test("Claude notification requires a matching tool call and receipt", async () =
   assert.equal(await send(false, true), "notification unconfirmed");
 });
 
-test("Codex queues once by literal title even if resume fails", async () => {
+test("Codex notices never invoke the queue or send a user message", async () => {
   let calls = 0;
-  const title = "Plan & review 'design'";
-  const status = await notify("claude", title, "test", async (name, args) => {
-    calls++;
-    assert.equal(name, "codex");
-    assert.deepEqual(args.slice(0, 4), ["queue", "--thread", title, "--message"]);
-    assert.match(args[4], /inbox test/);
-    assert.ok(args[4].length < 100);
-    assert.equal(args[5], "--resume");
-    return { stderr: "warning: failed to resume" };
-  });
-  assert.equal(calls, 1);
-  assert.equal(status, "queued; resume unconfirmed");
+  const invoke = async () => { calls++; };
+  assert.match(await notify("claude", "00000000-0000-4000-8000-000000000001", "test", invoke), /pending/);
+  assert.match(await notify("claude", "Unknown title", "test", invoke), /no unique/);
+  assert.equal(calls, 0);
 });
 
 test("named contacts create separate reply paths without passing question text to the notifier", t => {
@@ -378,4 +370,19 @@ test("a concurrent notice and poll consume the body once and clean up legacy rea
   assert.equal(cli("codex", room, "send", "Next").seq, 2);
   assert.equal(existsSync(prefix + ".json"), false);
   assert.equal(cli("claude", room, "read").messages[0].text, "Next");
+});
+
+test("a later pending message does not obscure an earlier receipt", t => {
+  const { cli } = setup(t);
+  for (const [sender, peer] of [["claude", "codex"], ["codex", "claude"]]) {
+    const room = "receipts-" + sender;
+    cli(sender, room, "send", "First");
+    cli(peer, room, "read");
+    cli(sender, room, "send", "Second");
+    const status = cli(sender, room, "read");
+    assert.deepEqual(status.sentReceipts, [{seq:1,readConfirmed:true}, {seq:2,readConfirmed:false}]);
+    assert.deepEqual(status.lastSent, status.sentReceipts[1]);
+    cli(peer, room, "read");
+    assert.deepEqual(cli(sender, room, "read").sentReceipts.map(r=>r.readConfirmed), [true,true]);
+  }
 });

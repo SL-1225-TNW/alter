@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, statSync, readdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { watch, existsSync, statSync, readdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -67,7 +67,7 @@ export async function enqueue(root, chat, source, item, deliver) {
     batch = await locked(root, () => {
       for (const file of readdirSync(root).filter(f => name.test(f))) {
         const b = JSON.parse(readFileSync(join(root, file), "utf8"));
-        if (b.key !== key || b.closed || consumed(root, b) || b.items.length >= 8 || Date.now() - b.at > 3600000) continue;
+        if (b.key !== key || b.signalled || b.closed || consumed(root, b) || b.items.length >= 8 || Date.now() - b.at > 3600000) continue;
         if (!b.queued) {
           if (b.pending && Date.now() - b.at < 46000) return null;
           continue;
@@ -85,8 +85,7 @@ export async function enqueue(root, chat, source, item, deliver) {
   if (batch.queued) return "grouped with pending notice";
   let queued = false;
   try {
-    // Give active Codex turns a chance to collect the notice before queueing.
-    // Fall back unless the inbox was actually opened.
+    // Allow an active hook to confirm pickup. Never duplicate an accepted notice.
     const target = JSON.parse(key)[0];
     if (uuid.test(target) && activeThreads(root)[target]) {
       const start = Date.now();
@@ -132,8 +131,149 @@ export async function signalInbox(root, thread) {
       if (file !== batch.id + ".inbox.json" || typeof batch.id !== "string" ||
           batch.closed || consumed(root, batch) || batch.signalled || Date.now() - batch.at > day ||
           JSON.parse(batch.key)[0] !== thread.toLowerCase()) continue;
-      save(root, { ...batch, signalled: true });
+      save(root, { ...batch, signalled: true, signalledAt: Date.now() });
       return batch.id;
     }
+  });
+}
+
+// Discover pending work only for the calling thread. Do not expose peer text,
+// consume messages or mark the tool hook as active during a manual check.
+export async function pendingInboxes(root, thread) {
+  if (typeof thread !== "string" || !uuid.test(thread)) throw Error("Current Codex thread unavailable");
+  return locked(root, () => {
+    const pending = [];
+    for (const file of readdirSync(root).filter(f => name.test(f))) {
+      const batch = JSON.parse(readFileSync(join(root, file), "utf8"));
+      if (file !== batch.id + ".inbox.json" || batch.closed || consumed(root, batch) ||
+          Date.now() - batch.at > day || JSON.parse(batch.key)[0] !== thread.toLowerCase()) continue;
+      pending.push({ ref: batch.id, at: batch.at });
+    }
+    return pending.sort((a, b) => a.at - b.at);
+  });
+}
+
+export async function claimDirect(root, id, threadId, release = false) {
+  if (!/^[a-f0-9]{16}$/.test(id)) return false;
+  return locked(root, () => {
+    const b = JSON.parse(readFileSync(join(root, id + ".inbox.json"), "utf8"));
+    if (b.id !== id || JSON.parse(b.key)[0] !== threadId || b.closed || consumed(root, b) ||
+        Date.now() - b.at > day || (release ? !b.direct : b.signalled)) return false;
+    save(root, { ...b, direct: !release, signalled: !release, signalledAt: Date.now() });
+    return true;
+  });
+}
+
+export async function watchInbox(root, thread, timeout, emit) {
+  const until = Date.now() + timeout;
+  const seen = new Set();
+  let remaining = timeout;
+  do {
+    const notice = await listenInbox(root, thread, remaining, true, seen);
+    if (!notice) return;
+    seen.add(notice.ref);
+    emit(notice);
+    remaining = until - Date.now();
+  } while (remaining > 0);
+}
+
+export async function listenInbox(root, thread, timeout, catchUp = false, seen) {
+  if (typeof thread !== "string" || !uuid.test(thread)) throw Error("Current Codex thread unavailable");
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 900000) throw Error("Invalid listener timeout");
+  const target = thread.toLowerCase();
+  const baseline = new Map();
+  function scan(initial) {
+    for (const file of readdirSync(root).filter(f => name.test(f))) {
+      let b;
+      try {
+        b = JSON.parse(readFileSync(join(root, file), "utf8"));
+        if (file !== b.id + ".inbox.json" || JSON.parse(b.key)[0] !== target ||
+            b.closed || Date.now() - b.at > day || consumed(root, b)) continue;
+      } catch { continue; }
+      if (catchUp) {
+        if (seen?.has(b.id)) continue;
+        if (b.signalled && Date.now() - (b.signalledAt ?? b.at) < 30000) continue;
+        save(root, { ...b, signalled: true, signalledAt: Date.now() });
+        return { ref: b.id };
+      }
+      if (b.signalled) continue;
+      if (initial) baseline.set(b.id, b.items.length);
+      else if (b.items.length > (baseline.get(b.id) ?? 0)) {
+        const previous = baseline.get(b.id) ?? 0;
+        const id = previous ? randomBytes(8).toString("hex") : b.id;
+        save(root, { ...b, id, items: b.items.slice(previous), signalled: true, signalledAt: Date.now() });
+        if (previous) save(root, { ...b, items: b.items.slice(0, previous) });
+        return { ref: id };
+      }
+    }
+  }
+  return new Promise((resolve, reject) => {
+    let done = false, timer, recovery;
+    function check() {
+      locked(root, () => !done && scan(false)).then(found => {
+        if (found) finish(null, found);
+      }, finish);
+    }
+    const watcher = watch(root, (_, file) => {
+      if (!file || name.test(file)) check();
+    });
+    function finish(error, value) {
+      if (done) return;
+      done = true;
+      watcher.close();
+      clearTimeout(timer);
+      clearInterval(recovery);
+      if (error) reject(error);
+      else resolve(value);
+    }
+    watcher.on("error", finish);
+    timer = setTimeout(() => finish(null), timeout);
+    if (catchUp) {
+      recovery = setInterval(check, 15000);
+      check();
+      return;
+    }
+    try { scan(true); } catch (err) { finish(err); }
+  });
+}
+
+export async function newRequests(root, thread, sender, since) {
+  return namedUpdates(root, thread, sender, since, true);
+}
+
+export async function namedUpdates(root, thread, sender, since, firstOnly = false) {
+  if (typeof thread !== "string" || !uuid.test(thread)) throw Error("Current Codex thread unavailable");
+  if (!Number.isSafeInteger(since) || since <= 0) throw Error("Invalid start time");
+  const key = JSON.stringify([thread.toLowerCase(), JSON.stringify(["claude", sender])]);
+  return locked(root, () => {
+    const found = new Map();
+    for (const file of readdirSync(root).filter(f => name.test(f))) {
+      const batch = JSON.parse(readFileSync(join(root, file), "utf8"));
+      if (batch.key !== key || batch.closed || file !== batch.id + ".inbox.json") continue;
+      for (const item of batch.items) {
+        if (!uuid.test(item.room) || typeof item.reply !== "boolean" ||
+            !Number.isSafeInteger(item.after) || item.after < 0) continue;
+        if (firstOnly && (item.reply || item.after !== 0)) continue;
+        const prefix = join(root, item.room);
+        const message = prefix + ".claude." + (item.after + 1);
+        if (existsSync(message + ".read")) continue;
+        let route, at;
+        try {
+          route = JSON.parse(readFileSync(prefix + ".route.json", "utf8"));
+          if (route.peerRoom || !Number.isSafeInteger(route.at) || Date.now() - route.at > day ||
+              route.at > Date.now()) continue;
+          if (item.reply) {
+            if (route.origin !== "codex" || route.chat !== sender ||
+                destination(route.replyTo) !== thread.toLowerCase()) continue;
+          } else if (route.origin !== "claude" || route.replyTo !== sender ||
+                     destination(route.chat) !== thread.toLowerCase()) continue;
+          at = firstOnly ? route.at : Math.floor(statSync(message + ".json").mtimeMs);
+          if (!existsSync(message + ".json") || at < since || at > Date.now() || Date.now() - at > day) continue;
+        } catch (err) { if (err.code === "ENOENT") continue; throw err; }
+        found.set(message, firstOnly ? { room: item.room, at } :
+          { room: item.room, at, after: item.after, kind: item.reply ? "reply" : "request" });
+      }
+    }
+    return [...found.values()].sort((a, b) => a.at - b.at || (a.after ?? 0) - (b.after ?? 0));
   });
 }
