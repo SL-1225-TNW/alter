@@ -52,6 +52,11 @@ export default function MemoryImport({ existing, onImport, onClose }: Props) {
     const previous = document.activeElement;
     box.current?.querySelector<HTMLElement>("textarea")?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && ["n", "k", "p"].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (e.key === "Tab") {
         const items = [...(box.current?.querySelectorAll<HTMLElement>("button:not(:disabled), textarea") ?? [])];
         if (!items.length) return;
