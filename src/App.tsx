@@ -3131,13 +3131,19 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 select-none">
                           <CopyIconButton text={m.content} />
                           <MessageTime at={m.createdAt} />
-                          {extractArtifacts(m.content).map((a, k) => (
+                          {extractArtifacts(m.content).map((a, k, blocks) => (
                             <button
                               key={k}
-                              onClick={() => { setRunsRoutineId(null); setArtifact(a); }}
+                              title={blocks.length > 1 ? a.code.split("\n", 1)[0].slice(0, 90) : undefined}
+                              onClick={() => {
+                                setRunsRoutineId(null);
+                                if (browserPane) paneDismissed.current = true;
+                                setBrowserPane(false);
+                                setArtifact(a);
+                              }}
                               className="flex min-h-6 items-center gap-1.5 rounded-md border border-[var(--bd)] bg-[var(--panel)] px-2 py-0.5 text-xs text-[var(--txt)] hover:bg-[var(--panel-2)] transition-colors"
                             >
-                              <span className="rotate-180" aria-hidden="true"><IconSidebar /></span> Preview {a.lang}
+                              <span className="rotate-180" aria-hidden="true"><IconSidebar /></span> Preview {a.lang}{blocks.length > 1 && ` ${k + 1}`}
                             </button>
                           ))}
                         </div>
