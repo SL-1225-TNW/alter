@@ -145,6 +145,7 @@ export interface Settings {
   effort?: Effort; // reasoning effort — Claude Code --effort / HTTP reasoning_effort
   connections?: Connection[];
   activeConnectionId?: string;
+  defaultConnectionId?: string;
   reproRoot?: string; // optional: a folder holding per-version benches (convention)
   reproBenches?: Record<string, string>; // version -> existing bench folder (preferred)
   mariadbRootPassword?: string; // lets the agent auto-create a repro site (classic bench)
@@ -390,6 +391,9 @@ export const storage = {
     }
     if (!s.activeConnectionId || !s.connections.some((c) => c.id === s.activeConnectionId)) {
       s.activeConnectionId = s.connections[0].id;
+    }
+    if (!s.defaultConnectionId || !s.connections.some((c) => c.id === s.defaultConnectionId)) {
+      s.defaultConnectionId = s.activeConnectionId;
     }
     s.connections = s.connections.map((c) => {
       if (!isLocalAgentUrl(c.baseUrl)) return c;

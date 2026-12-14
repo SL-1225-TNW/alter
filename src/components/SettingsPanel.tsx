@@ -464,19 +464,20 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
   };
 
   const conns = draft.connections ?? [];
-  const activeId = draft.activeConnectionId ?? conns[0]?.id;
+  const currentId = draft.activeConnectionId ?? conns[0]?.id;
+  const activeId = draft.defaultConnectionId ?? currentId;
   const firstSetup = conns.length === 0 || (conns.length === 1 && conns[0].name === "Default" && !conns[0].apiKey &&
     conns[0].baseUrl === DEFAULT_SETTINGS.baseUrl && conns[0].model === DEFAULT_SETTINGS.model);
   const syncedConnections = () =>
     conns.map((c) =>
-      c.id === activeId ? { ...c, baseUrl: draft.baseUrl, apiKey: draft.apiKey, model: draft.model } : c
+      c.id === currentId ? { ...c, baseUrl: draft.baseUrl, apiKey: draft.apiKey, model: draft.model } : c
     );
 
   const selectConnection = (id: string) => {
     const synced = syncedConnections();
     const target = synced.find((c) => c.id === id);
     if (!target) return;
-    setDraft({ ...draft, connections: synced, activeConnectionId: id, baseUrl: target.baseUrl, apiKey: target.apiKey, model: target.model });
+    setDraft({ ...draft, connections: synced, activeConnectionId: id, defaultConnectionId: id, baseUrl: target.baseUrl, apiKey: target.apiKey, model: target.model });
     setTestResult(null);
   };
   const openForm = (f: Connection, isNew: boolean) => {
@@ -488,12 +489,13 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
     const conn = { id: form.id, name: form.name.trim() || form.model || "Connection", baseUrl: form.baseUrl.trim(), apiKey: form.apiKey.trim(), model: form.model.trim() };
     const synced = syncedConnections();
     const next = firstSetup ? [conn] : form.isNew ? [...synced, conn] : synced.map((c) => (c.id === conn.id ? { ...c, ...conn } : c));
-    const top = firstSetup || makeDefault || conn.id === activeId ? conn : null;
+    const top = firstSetup || makeDefault || conn.id === currentId ? conn : null;
     if (firstSetup) setFirstSaved(true);
     setDraft({
       ...draft,
       connections: next,
       ...(top ? { activeConnectionId: top.id, baseUrl: top.baseUrl, apiKey: top.apiKey, model: top.model } : {}),
+      ...(firstSetup || makeDefault ? { defaultConnectionId: conn.id } : {}),
     });
     editConnection(null);
   };
@@ -502,12 +504,13 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
     if (remaining.length === 0) return;
     if (!(await confirmDialog(`Delete the connection "${conns.find((c) => c.id === id)?.name ?? ""}"? Chats that used it keep their history.`))) return;
     editConnection(null);
-    if (id !== activeId) {
-      setDraft({ ...draft, connections: remaining });
+    const next = remaining[0];
+    const defaultConnectionId = id === activeId ? next.id : draft.defaultConnectionId;
+    if (id !== currentId) {
+      setDraft({ ...draft, connections: remaining, defaultConnectionId });
       return;
     }
-    const next = remaining[0];
-    setDraft({ ...draft, connections: remaining, activeConnectionId: next.id, baseUrl: next.baseUrl, apiKey: next.apiKey, model: next.model });
+    setDraft({ ...draft, connections: remaining, defaultConnectionId, activeConnectionId: next.id, baseUrl: next.baseUrl, apiKey: next.apiKey, model: next.model });
   };
   // A preset spins up its own connection (or fills the current empty one) so it
   // never overwrites a configured connection like a gateway or Claude Code.

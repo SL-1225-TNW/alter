@@ -524,10 +524,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   // Opening a chat restores the model/connection it was last using — each chat
   // remembers its own, instead of sharing one global selection.
   useEffect(() => {
-    if (!activeId) return;
-    const conv = conversations.find((c) => c.id === activeId);
-    if (!conv?.connectionId) return;
-    const conn = (settings.connections ?? []).find((c) => c.id === conv.connectionId);
+    const conv = activeId ? conversations.find((c) => c.id === activeId) : undefined;
+    if (activeId && !conv?.connectionId) return;
+    const conn = (settings.connections ?? []).find((c) => c.id === (conv ? conv.connectionId : settings.defaultConnectionId));
     if (!conn) return;
     setSettings((s) => {
       const next = {
@@ -535,8 +534,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         activeConnectionId: conn.id,
         baseUrl: conn.baseUrl,
         apiKey: conn.apiKey,
-        model: conv.model ?? conn.model,
-        effort: conv.effort,
+        model: conv ? conv.model ?? conn.model : conn.model,
+        effort: conv ? conv.effort : s.effort,
       };
       storage.saveSettings(next);
       return next;
