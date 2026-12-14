@@ -74,7 +74,6 @@ const assert = require("node:assert/strict");
       await page.getByText("Weekly report draft", { exact: true }).first().click();
       await box.fill("Review navigation.");
       await box.press("Enter");
-      await assistant.getByText("The initial scan is complete.", { exact: true }).waitFor();
       await page.getByRole("complementary", { name: "Background tasks" }).getByText("Review navigation").waitFor();
       await box.fill(followUp);
       await button("Send while running").click();
@@ -99,7 +98,17 @@ const assert = require("node:assert/strict");
       await assistant.getByText("Finished reviewing navigation.", { exact: true }).waitFor();
       if (mode === "declined") await assistant.getByText("The sidebar looks good.", { exact: true }).waitFor();
       await button("Send message").waitFor();
-      assert.equal(await assistant.getByText("The initial scan is complete.", { exact: true }).count(), 1);
+      const initial = "The initial scan is complete.";
+      if (mode === "accepted") {
+        assert.equal(await assistant.getByText(initial, { exact: true }).count(), 1);
+      } else {
+        assert.equal(await assistant.getByText(initial, { exact: true }).count(), 0);
+        for (const steps of await page.getByRole("button", { name: /^\d+ steps?$/ }).all()) {
+          if (await steps.getAttribute("aria-expanded") === "false") await steps.click();
+        }
+        assert.equal(await page.getByRole("listitem").filter({ hasText: initial }).count(), 1);
+      }
+      assert.equal(await page.getByText(initial, { exact: true }).count(), 1);
       if (mode !== "uncertain") assert.equal(await user.getByText(followUp, { exact: true }).count(), 1);
       else assert.equal(await page.getByText(followUp, { exact: true }).count(), 1);
       assert.equal(await button("Remove queued message").count(), 0);
