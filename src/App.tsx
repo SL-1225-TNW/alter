@@ -1056,6 +1056,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
 
   const send = async (opts?: {
     text?: string;
+    quote?: string;
     hidden?: boolean;
     onPeerReply?: (reply: Message) => void;
     attachments?: Attachment[];
@@ -1087,7 +1088,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       setShowUsage(true);
       return;
     }
-    const q = opts?.text === undefined && quote ? quote : null;
+    const q = opts?.text === undefined ? quote : opts.quote;
     const text = q ? `> ${q.replace(/\n/g, "\n> ")}\n\n${typed}` : typed;
     const shown = opts?.display ?? typed;
     const atts = opts?.attachments ?? (opts?.text !== undefined ? [] : attachments);
@@ -1108,7 +1109,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       }
       return;
     }
-    if (q) setQuote(null);
+    if (q && opts?.text === undefined) setQuote(null);
 
     // A paired chat delivers what was typed to its session and skips the model.
     const paired = opts?.text === undefined && activeId ? conversations.find((c) => c.id === activeId)?.peer : undefined;
@@ -2047,7 +2048,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       return;
     }
     const before = active.messages.slice(0, idx);
-    void send({ text: m.content, attachments: m.attachments, targetConvId: active.id, historyOverride: before });
+    void send({ text: m.content, quote: m.quote, attachments: m.attachments, targetConvId: active.id, historyOverride: before });
   };
   const editMessage = (idx: number) => {
     if (!active || activeStreaming) return;
@@ -3036,10 +3037,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                           )}
                         </div>
                       )}
-                      {m.content && (
+                      {(m.content || m.quote) && (
                         <div className="ml-auto w-fit max-w-full rounded-xl bg-[var(--user-bubble)] px-4 py-2.5 text-sm leading-[1.5] whitespace-pre-wrap [overflow-wrap:anywhere]">
                           {m.quote && (
-                            <div className="mb-2 line-clamp-3 border-l-2 border-[var(--bd)] pl-2.5 text-[0.8125rem] text-[var(--txt-dim)]">{m.quote}</div>
+                            <div className={`${m.content ? "mb-2 " : ""}line-clamp-3 border-l-2 border-[var(--bd)] pl-2.5 text-[0.8125rem] text-[var(--txt-dim)]`}>{m.quote}</div>
                           )}
                           {m.content}
                         </div>
