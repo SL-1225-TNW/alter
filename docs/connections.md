@@ -12,7 +12,9 @@ There are three kinds.
 
 Fields: Name, Base URL, Model, API key. Requests go through the Rust backend to `<Base URL>/chat/completions` with streaming on, so any host that speaks the OpenAI format works.
 
-The first-run DeepSeek preset fills the URL and model. **Custom** opens a form for any compatible endpoint. Enter an HTTP or HTTPS URL, model and API key to save it. Type in Model to filter suggestions or enter your own model ID. Use the arrow keys and Enter to pick a suggestion, or Escape to dismiss the list. Editing connection details clears the previous test result.
+The DeepSeek shortcut fills the URL and model. It stays available until you add DeepSeek. **Custom** opens a form for any compatible endpoint. Enter an HTTP or HTTPS URL, model and API key to save it. Type in Model to filter API model suggestions or enter your own model ID. Use the arrow keys and Enter to pick a suggestion, or Escape to dismiss the list. Editing connection details clears the previous test result.
+
+If you close Settings while editing a connection, return to **Connections** to resume your draft. Unsaved changes stay in memory until you save, cancel or quit Alter. Choose **All connections** to go back and confirm whether to discard your edits.
 
 - Keys are stored only on this device, in the app's web storage.
 - **Test** sends one small request and lists the models the endpoint returns. `Connected. (No model list returned.)` means the endpoint answered but has no models route, which is fine.

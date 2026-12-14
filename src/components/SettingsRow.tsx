@@ -29,7 +29,7 @@ export default function Row({
   control,
   children,
 }: {
-  title: string;
+  title: React.ReactNode;
   desc?: React.ReactNode;
   control?: React.ReactNode;
   children?: React.ReactNode;

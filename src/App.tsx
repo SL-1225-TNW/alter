@@ -10,7 +10,7 @@ import { continuation } from "./lib/continuation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import AskCard from "./components/AskCard";
-import SettingsPanel, { SettingsTab } from "./components/SettingsPanel";
+import SettingsPanel, { ConnectionForm, SettingsTab } from "./components/SettingsPanel";
 import { CopyIconButton, messageAction } from "./components/CopyButton";
 import Markdown from "./components/Markdown";
 import ChatPopover from "./components/ChatPopover";
@@ -240,6 +240,7 @@ export default function App() {
     const s = storage.loadSettings();
     return s.apiKey || isLocalAgentUrl(s.baseUrl) ? "chat" : "settings";
   });
+  const connectionDraft = useRef<ConnectionForm | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(view === "settings" ? "connections" : "general");
   const [settingsProjectId, setSettingsProjectId] = useState<string | null>(null);
   const closeSettings = () => setView("chat");
@@ -3950,6 +3951,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       </div>
       {view === "settings" && (
         <SettingsPanel
+          connectionDraft={connectionDraft}
           settings={settings}
           memories={memories}
           projects={projects}

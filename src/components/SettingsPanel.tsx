@@ -227,7 +227,10 @@ const NAV: { heading: string; items: { id: SettingsTab; label: string; icon: Rea
 ];
 
 
+export type ConnectionForm = Connection & { isNew: boolean; claudeApi: boolean; local: boolean };
+
 interface Props {
+  connectionDraft: React.MutableRefObject<ConnectionForm | null>;
   settings: Settings;
   memories: MemoryItem[];
   projects: Project[];
@@ -249,9 +252,9 @@ interface Props {
   projectsInitialId?: string | null;
 }
 
-const QUICK_ADD_HIDDEN = ["DeepSeek", "Gemini", "Claude API", "OpenRouter"];
+const QUICK_ADD_HIDDEN = ["Gemini", "Claude API", "OpenRouter"];
 
-export default function SettingsPanel({ settings, memories, projects, onProjectsChange, onSave, onDeleteMemory, onAddMemory, onEditMemory, onImportMemories, skills, onSkillsChange, routines, onRoutinesChange, onRunRoutine, parseRoutine, onClose, tab, setTab, projectsInitialId }: Props) {
+export default function SettingsPanel({ connectionDraft, settings, memories, projects, onProjectsChange, onSave, onDeleteMemory, onAddMemory, onEditMemory, onImportMemories, skills, onSkillsChange, routines, onRoutinesChange, onRunRoutine, parseRoutine, onClose, tab, setTab, projectsInitialId }: Props) {
   const content = useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     content.current?.scrollTo(0, 0);
@@ -262,7 +265,7 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
   const [light, setLight] = useState(() => document.documentElement.dataset.theme === "light");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string; fixUrl?: string } | null>(null);
-  const [form, setForm] = useState<(Connection & { isNew: boolean; claudeApi: boolean; local: boolean }) | null>(null);
+  const [form, setForm] = useState<ConnectionForm | null>(() => connectionDraft.current);
   const [firstSaved, setFirstSaved] = useState(false);
   useEscapeHold(form !== null && tab === "connections");
   const [bridge, setBridge] = useState<{ port: number; token: string } | null>(null);
@@ -389,7 +392,8 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
   }, []);
 
   const testVersion = useRef(0);
-  const editConnection = (next: typeof form) => {
+  const editConnection = (next: typeof form, remember = true) => {
+    connectionDraft.current = remember ? next : null;
     testVersion.current++;
     setTesting(false);
     setTestResult(null);
@@ -480,7 +484,7 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
     setTestResult(null);
   };
   const openForm = (f: Connection, isNew: boolean) => {
-    editConnection({ ...f, isNew, local: isLocalAgentUrl(f.baseUrl), claudeApi: isClaudeCodeUrl(f.baseUrl) && (!!f.apiKey || f.name === "Claude Code (API)") });
+    editConnection({ ...f, isNew, local: isLocalAgentUrl(f.baseUrl), claudeApi: isClaudeCodeUrl(f.baseUrl) && (!!f.apiKey || f.name === "Claude Code (API)") }, false);
   };
   const addConnection = () => openForm({ id: newId(), name: "", baseUrl: "", apiKey: "", model: "" }, true);
   const saveForm = (makeDefault = false) => {
@@ -750,13 +754,13 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
                     <Row title="Add a connection" desc="Start from a provider, or add your own OpenAI compatible endpoint.">
                       <div className="flex flex-wrap gap-2">
                         {Object.keys(PROVIDER_PRESETS)
-                          .filter((name) => !QUICK_ADD_HIDDEN.includes(name) || (firstSetup && name === "DeepSeek"))
+                          .filter((name) => !QUICK_ADD_HIDDEN.includes(name))
                           .filter((name) => {
                             const have = (c: { baseUrl: string; apiKey: string }) =>
                               name === "Claude Code (local)" ? isClaudeCodeUrl(c.baseUrl) && !c.apiKey
                               : name === "Claude Code (API)" ? isClaudeCodeUrl(c.baseUrl) && !!c.apiKey
                               : name === "Codex (local)" ? isCodexUrl(c.baseUrl)
-                              : false;
+                              : name === "DeepSeek" && !firstSetup && c.baseUrl.replace(/\/(v1\/?)?$/, "") === PROVIDER_PRESETS.DeepSeek.baseUrl;
                             return !conns.some(have);
                           })
                           .map((name) => (
@@ -779,25 +783,29 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
               return (
                 <div>
                   <button
-                    onClick={() => editConnection(null)}
+                    onClick={async () => {
+                      if (connectionDraft.current && dirty && !(await confirmDialog("Discard your changes to this connection?", { confirmLabel: "Discard", destructive: true }))) return;
+                      editConnection(null);
+                    }}
                     className="mt-1 flex min-h-7 items-center gap-1.5 text-sm text-[var(--txt-dim)] hover:text-[var(--txt)] transition-colors"
                   >
                     <span aria-hidden className="rotate-180"><IconChevronRight /></span> All connections
                   </button>
                   <Row
-                    title="Name"
-                    control={<input value={editing.name} placeholder={editing.model || "My connection"} onChange={(e) => editConnection({ ...editing, name: e.target.value })} className={field} />}
+                    title={<label htmlFor="connection-name">Name</label>}
+                    control={<input id="connection-name" value={editing.name} placeholder="My connection" onChange={(e) => editConnection({ ...editing, name: e.target.value })} className={field} />}
                   />
                   {editing.local ? (
                     <>
                       <LocalAgentCard kind={isCodexUrl(editing.baseUrl) ? "codex" : "claude"} claudeApi={editing.claudeApi} />
                       {editing.claudeApi && (
                         <Row
-                          title="API key"
+                          title={<label htmlFor="connection-key">API key</label>}
                           desc="Runs Claude Code on your Claude API credits. Your Claude Code connection keeps using your sign in."
                           control={
                             <input
                               type="password"
+                              id="connection-key"
                               value={editing.apiKey}
                               onChange={(e) => editConnection({ ...editing, apiKey: e.target.value })}
                               placeholder="sk-ant-..."
@@ -810,9 +818,10 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
                   ) : (
                     <>
                       <Row
-                        title="Base URL"
+                        title={<label htmlFor="connection-url">Base URL</label>}
                         control={
                           <input
+                            id="connection-url"
                             value={editing.baseUrl}
                             onChange={(e) => editConnection({ ...editing, baseUrl: e.target.value })}
                             placeholder="https://api.example.com/v1"
@@ -826,17 +835,18 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
                           <SelectField title="Model" value={editing.model} className="w-full"
                             onChange={model => editConnection({ ...editing, model })}
                             placeholder="model name, e.g. openai/gpt-6-luna"
-                            options={[...new Set(Object.values(PROVIDER_PRESETS).flatMap(p => p.models))]
+                            options={[...new Set(Object.values(PROVIDER_PRESETS).filter(p => !isLocalAgentUrl(p.baseUrl)).flatMap(p => p.models))]
                               .map(model => ({ value: model, label: model }))}
                           />
                         }
                       />
                       <Row
-                        title="API key"
+                        title={<label htmlFor="connection-key">API key</label>}
                         desc="Stored only on this device."
                         control={
                           <input
                             type="password"
+                            id="connection-key"
                             value={editing.apiKey}
                             onChange={(e) => editConnection({ ...editing, apiKey: e.target.value })}
                             placeholder="sk-..."
