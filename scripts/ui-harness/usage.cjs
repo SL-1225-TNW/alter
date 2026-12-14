@@ -41,9 +41,14 @@ const assert = require("node:assert/strict");
         window.__HARNESS_REPLAY__ = ${JSON.stringify(replay)};
         const settings = JSON.parse(localStorage.getItem("alter.settings"));
         settings.connections.push({ id: "cx", baseUrl: "codex://local", model: "codex", name: "Codex", apiKey: "" });
+        settings.connections.push({ id: "cc-key", baseUrl: "claude-code://local", model: "claude-code", name: "Claude Code (API)", apiKey: "fixture" });
         localStorage.setItem("alter.settings", JSON.stringify(settings));
         window.__HARNESS_CHATS__[0].connectionId = "cx";
         window.__HARNESS_CHATS__[0].model = "codex";
+        window.__HARNESS_CHATS__.push(
+          { id: "keyed", title: "Keyed chat", connectionId: "cc-key", messages: [], createdAt: Date.now() },
+          { id: "api", title: "API chat", connectionId: "conn-api", messages: [], createdAt: Date.now() }
+        );
         const CHATS =`);
       await route.fulfill({ response, body });
     });
@@ -54,13 +59,17 @@ const assert = require("node:assert/strict");
       await box.fill(text);
       await box.press("Enter");
     };
-    const empty = async () => {
+    const check = async (title, expected, excluded) => {
+      await page.getByText(title, { exact: true }).first().click();
       await send("/usage");
       await dialog.waitFor();
-      assert.equal(await dialog.getByText("No reading yet").count(), 2);
+      const text = await dialog.innerText();
+      for (const label of expected) assert(text.includes(label), text);
+      for (const label of [...excluded, "API-equivalent cost", "context tokens", "$1.23"]) assert(!text.includes(label), text);
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
     };
+    const empty = () => check("Weekly report draft", ["Claude Code", "No reading yet"], ["Codex", "% used"]);
     await empty();
     for (const [title, name] of [["Weekly report draft", "Claude"], ["Fix the login redirect", "Codex"]]) {
       await page.getByText(title, { exact: true }).first().click();
@@ -73,13 +82,18 @@ const assert = require("node:assert/strict");
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await dialog.waitFor();
     const text = await dialog.innerText();
-    for (const label of ["12% used", "18% used", "37% used", "API-equivalent cost", "$1.23", "Resets", "Read "]) assert(text.includes(label), text);
+    for (const label of ["Codex", "37% used", "Resets", "Read "]) assert(text.includes(label), text);
+    assert.doesNotMatch(text, /Claude Code|12% used|18% used|API-equivalent cost|context tokens/);
     assert.equal(await dialog.getByText("No reading yet").count(), 1);
     assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
     if (process.env.ALTER_USAGE_SHOT) await page.screenshot({ path: process.env.ALTER_USAGE_SHOT });
     await dialog.getByLabel("Close usage").click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await page.locator("[data-chat-message]").getByText(/API-equivalent cost/).count(), 0);
+    await check("Weekly report draft", ["Claude Code", "12% used", "18% used", "Resets"], ["Codex", "37% used"]);
+    for (const title of ["Keyed chat", "API chat"]) {
+      await check(title, ["Usage limits are unavailable for this connection."], ["Claude Code", "Codex", "% used"]);
+    }
     const log = await page.evaluate(() => window.__HARNESS_LOG__);
     assert.deepEqual(log.filter(x => ["codex_chat", "claude_code", "stream_chat"].includes(x)), ["claude_code", "codex_chat"]);
     await page.reload();

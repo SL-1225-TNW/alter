@@ -70,6 +70,6 @@ Settings, Connections, Delete connection. Chats that used it keep their history.
 
 ## Usage and limits
 
-Type `/usage` in any chat or a new composer to see the last five-hour and weekly readings Claude Code and Codex reported since Alter started. Each section shows the time of the reading. Reset times use your local clock. **No reading yet** means that window hasn't been reported. Some accounts only report a weekly limit. Sending a normal message through a signed-in provider can update its readings. Claude Code API key connections do not update subscription limits.
+Type `/usage` to see the latest five-hour and weekly limits for the selected Claude Code or Codex subscription. Reset times use your local clock. **No reading yet** means the provider hasn’t reported that limit since Alter started. Some accounts only report a weekly limit.
 
-Opening the dialog makes no model call and adds nothing to chat history. Context tokens refer to the current chat. The **API-equivalent cost** sums Claude Code estimates from saved chats, including chats using subscriptions. It does not tell you what you paid.
+API key connections, including Claude Code with an API key, show that limits are unavailable. Opening the dialog makes no model call and adds nothing to chat history.

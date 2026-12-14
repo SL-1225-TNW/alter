@@ -2268,6 +2268,11 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const tokenEstimate = useMemo(() => active ? estimateTokens(active.messages) : 0, [active?.messages]);
   const connections = settings.connections ?? [];
   const missingConnection = !!active?.connectionId && !connections.some((c) => c.id === active.connectionId);
+  const usageConnection = connections.find((c) => c.id === (active?.connectionId ?? settings.activeConnectionId));
+  const usageProvider = !usageConnection || usageConnection.apiKey ? undefined
+    : isClaudeCodeUrl(usageConnection.baseUrl) ? { name: "Claude Code", reading: claudeUsage }
+    : isCodexUrl(usageConnection.baseUrl) ? { name: "Codex", reading: codexUsage }
+    : undefined;
   const setupNeeded = isLocalAgentUrl(settings.baseUrl)
     ? null
     : !settings.apiKey
@@ -2425,7 +2430,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     { cmd: "/bridge", desc: "Start two chats with Codex leading and Claude reviewing", run: () => setInput("/bridge ") },
     { cmd: "/handoff", desc: "Hand a task to a background chat (task only)", run: () => setInput("/handoff ") },
     { cmd: "/handoff-full", desc: "Hand a task to a background chat with this conversation", run: () => setInput("/handoff-full ") },
-    { cmd: "/usage", desc: "See limits, reset times and API-equivalent cost", run: () => setShowUsage(true) },
+    { cmd: "/usage", desc: "See limits and reset times for this connection", run: () => setShowUsage(true) },
     { cmd: "/compact", desc: "Summarize this chat and continue from the summary", run: () => void compactChat() },
     { cmd: "/auto", desc: "Auto: act freely, ask only before risky or outward actions", run: () => applyMode("auto") },
     { cmd: "/ask", desc: "Ask before every action", run: () => applyMode("ask") },
@@ -3939,13 +3944,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       )}
 
       {showUsage && (
-        <UsageDialog
-          claude={claudeUsage}
-          codex={codexUsage}
-          chats={conversations}
-          active={active}
-          onClose={() => setShowUsage(false)}
-        />
+        <UsageDialog provider={usageProvider} onClose={() => setShowUsage(false)} />
       )}
       <ConfirmHost />
 
