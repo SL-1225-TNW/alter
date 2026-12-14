@@ -146,12 +146,12 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
           className="mx-1 h-7 min-w-0 flex-1 rounded-md border border-[var(--bd)] bg-[var(--input)] px-2 text-[0.8125rem] text-[var(--txt)] focus:border-[var(--txt-faint)] focus:outline-none"
         />
         <button
-          disabled={starting}
-          onClick={() => void act("agent_browser_open")}
-          className="h-7 rounded-md px-2 text-[0.8125rem] text-[var(--txt-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--txt)]"
-          title="Show this browser in its own window. The page reloads."
+          disabled={!shot || !/^https?:/.test(shot.url)}
+          onClick={() => shot && void act("open_external", { url: shot.url })}
+          className="h-7 rounded-md px-2 text-[0.8125rem] text-[var(--txt-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--txt)] disabled:opacity-50"
+          title="Open this page in your default browser. The agent keeps using its own browser."
         >
-          Open in window
+          Open in browser
         </button>
         <PanelClose onClose={onClose} label="Close browser pane" hint="Hide this panel. The browser keeps running." />
       </div>

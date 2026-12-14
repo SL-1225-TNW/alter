@@ -192,7 +192,7 @@ The **Browser** button in the chat header shows the agent browser next to the ch
 
 - It is a live picture of the browser's front tab, refreshed every second, with back, forward, reload and an address bar. Enter a URL, a local preview such as `localhost:3000`, or a Google search. Escape cancels an address edit.
 - Click the picture to click the page. Click once, then type: letters, Enter, Backspace, Tab, arrows and Cmd V or Ctrl V go to the page. Shift Tab moves focus out of the page. Scroll over the page or an inner list with the wheel.
-- **Open in window** shows the browser in its own window, for tasks like signing in. The page reloads, so finish any edits first. The × only hides the panel; the browser keeps running.
+- **Open in browser** opens the current page in your default browser, such as Brave. The agent keeps using its own browser. The × only hides the panel; the browser keeps running.
 - When the browser is not running the pane offers **Start browser** to browse directly inside Alter.
 - Under the hood it attaches to `127.0.0.1:9333` with the `headless_chrome` crate (`src-tauri/src/browser_pane.rs`) and keeps that connection open.
 
