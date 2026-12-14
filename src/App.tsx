@@ -281,7 +281,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   // Selecting or starting a chat must also leave whatever page (routines/settings/
   // skills) is open — otherwise the chat changes underneath a hidden main view.
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
+  const [newChatKey, setNewChatKey] = useState(0);
   const openChat = (id: string | null) => {
+    if (id === null) setNewChatKey((n) => n + 1);
     setDraftProjectId(null);
     setActiveId(id);
     setView("chat");
@@ -382,6 +384,19 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const [memorySuggestions, setMemorySuggestions] = useState<Record<string, string[]>>({});
   const [pr, setPr] = useState<{ number: number; title: string; url: string } | null>(null);
   const [folder, setFolder] = useState<string | null>(() => localStorage.getItem("alter.folder"));
+  const projectFolder = projects.find((p) => p.id === activeProjectId)?.folder || null;
+  const lastProjectFolder = useRef(projectFolder);
+  useEffect(() => {
+    const old = lastProjectFolder.current;
+    lastProjectFolder.current = projectFolder;
+    if (old === projectFolder) return;
+    setFolder((f) => {
+      if (f !== old) return f;
+      if (projectFolder) localStorage.setItem("alter.folder", projectFolder);
+      else localStorage.removeItem("alter.folder");
+      return projectFolder;
+    });
+  }, [projectFolder]);
   const [fileReads, setFileReads] = useState<Record<string, number>>({});
   const readingFiles = fileReads[activeId ?? "new"] ?? 0;
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -2862,6 +2877,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         onSelectProject={selectProject}
         onNewProject={newProject}
         onMoveToProject={(id, projectId) => updateConversation(id, (c) => ({ ...c, projectId: projectId ?? undefined }))}
+        newChatKey={newChatKey}
         onSelect={openChat}
         onNew={() => openChat(null)}
         onNewIn={(projectId, dir) => {

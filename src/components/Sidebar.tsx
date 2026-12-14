@@ -10,6 +10,7 @@ interface Props {
   hidden: boolean;
   conversations: Conversation[];
   activeId: string | null;
+  newChatKey?: number;
   routines: Routine[];
   streamingIds: string[];
   scheduledIds?: string[];
@@ -74,6 +75,7 @@ export default function Sidebar({
   hidden,
   conversations,
   activeId,
+  newChatKey,
   routines,
   streamingIds,
   scheduledIds = [],
@@ -96,6 +98,7 @@ export default function Sidebar({
   const menuRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [query, setQuery] = useState("");
+  useEffect(() => setQuery(""), [newChatKey]);
   const [, setTick] = useState(0);
   const running = Object.keys(jobs).length > 0;
   useEffect(() => {
@@ -488,7 +491,12 @@ export default function Sidebar({
           <SelectField variant="project" title="Project" value={activeProjectId ?? ""}
             options={[
               { value: "", label: "All chats" },
-              ...projects.map(project => ({ value: project.id, label: project.name })),
+              ...projects.map(project => {
+                const twins = projects.filter(p => p.id !== project.id && p.name.trim().toLowerCase() === project.name.trim().toLowerCase());
+                const base = (f?: string) => f?.split(/[\\/]/).filter(Boolean).pop();
+                const folder = twins.some(p => base(p.folder) === base(project.folder)) ? project.folder : base(project.folder);
+                return { value: project.id, label: twins.length && folder ? `${project.name} (${folder})` : project.name };
+              }),
               { value: "__new__", label: "＋ New project…", action: true },
             ]}
             onChange={value => {
