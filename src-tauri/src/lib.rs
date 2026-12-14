@@ -1827,6 +1827,9 @@ impl ClaudeTurn {
         match (kind, subtype) {
             ("result", _) => {
                 self.awaiting.clear();
+                if self.initial_uuid.is_some() && v["is_error"] != true {
+                    return false;
+                }
                 if let Some(pending) = self.pending.as_mut() {
                     pending.result_at.get_or_insert_with(std::time::Instant::now);
                     return false;
@@ -1905,6 +1908,15 @@ mod local_turn_tests {
     const FIRST: &str = r#"{"type":"system","subtype":"task_notification","task_id":"a"}"#;
     const SECOND: &str = r#"{"type":"system","subtype":"task_notification","task_id":"b"}"#;
     const RESULT: &str = r#"{"type": "result", "subtype": "success"}"#;
+
+    #[test]
+    fn a_turn_that_ends_before_the_prompt_is_picked_up_does_not_finish_the_prompt() {
+        let mut turn = ClaudeTurn { initial_uuid: Some("prompt".into()), ..ClaudeTurn::default() };
+        assert!(!turn.event(r#"{"type":"user","isReplay":true,"uuid":"notice"}"#));
+        assert!(!turn.event(RESULT));
+        assert!(!turn.event(r#"{"type":"user","isReplay":true,"uuid":"prompt"}"#));
+        assert!(turn.event(RESULT));
+    }
 
     #[tokio::test]
     async fn claude_follow_up_waits_for_the_right_replay_before_finishing() {
