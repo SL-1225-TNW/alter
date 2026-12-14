@@ -40,6 +40,8 @@
     },
     stream_chat: (a) => replay("stream_chat", a) ?? fakeModel(a),
     claude_code: (a) => replay("claude_code", a),
+    claude_follow_up: followUp,
+    codex_follow_up: followUp,
     codex_chat: (a) => {
       codexInterrupted.delete(a.convId);
       codexChannels.set(a.convId, callbacks.get(a.onChunk?.id));
@@ -104,16 +106,28 @@
   // Recorded CLI or API output, played back turn by turn as [delayMs, line] pairs.
   const REPLAY = window.__HARNESS_REPLAY__ || {};
   const played = {};
+  function followUp(a) {
+    const state = window.__HARNESS_FOLLOW_UP__;
+    if (!state?.followUp(a)) return false;
+    const emit = state.emit;
+    setTimeout(() => emit({ type: "alter_follow_up", followUpId: a.followUpId }), 0);
+    return true;
+  }
   function replay(cmd, a) {
     const turn = (REPLAY[cmd] || [])[played[cmd] ?? 0];
     if (!turn) return null;
     played[cmd] = (played[cmd] ?? 0) + 1;
     const ch = callbacks.get(a.onChunk?.id);
     let index = 0;
+    if (window.__HARNESS_FOLLOW_UP__) {
+      window.__HARNESS_FOLLOW_UP__.runs.push({ convId: a.convId, runId: a.runId, prompt: a.prompt });
+      window.__HARNESS_FOLLOW_UP__.emit = event => ch({ message: JSON.stringify(event), index: index++ });
+    }
     return (async () => {
       for (const [delay, line] of turn) {
         if (cancelled.has(a.id)) break;
-        await sleep(delay);
+        if (delay instanceof Promise) await delay;
+        else await sleep(delay);
         if (cmd === "codex_chat" && codexInterrupted.has(a.convId)) break;
         ch && ch({ message: line, index: index++ });
       }

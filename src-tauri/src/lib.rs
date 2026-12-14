@@ -88,6 +88,7 @@ fn list_dir(path: String) -> Result<Vec<String>, String> {
 
 mod bridge;
 mod agent_inbox;
+mod codex_follow_up;
 mod local_cli;
 mod browser;
 mod agent_browser;
@@ -237,6 +238,48 @@ type ClaudeSlot = std::sync::Arc<tokio::sync::Mutex<Option<ClaudeProc>>>;
 pub struct ClaudeState {
     slots: tokio::sync::Mutex<std::collections::HashMap<String, ClaudeSlot>>,
     interrupts: Mutex<HashSet<String>>,
+    follow_ups: Mutex<std::collections::HashMap<(String, String), tokio::sync::mpsc::Sender<ClaudeFollowUp>>>,
+}
+
+struct ClaudeFollowUp {
+    id: String,
+    text: String,
+    reply: Option<tokio::sync::oneshot::Sender<bool>>,
+}
+
+impl Drop for ClaudeFollowUp {
+    fn drop(&mut self) {
+        if let Some(reply) = self.reply.take() {
+            let _ = reply.send(false);
+        }
+    }
+}
+
+struct ClaudeInbox<'a> {
+    state: &'a ClaudeState,
+    key: (String, String),
+    rx: tokio::sync::mpsc::Receiver<ClaudeFollowUp>,
+}
+
+impl Drop for ClaudeInbox<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.state.follow_ups.lock() {
+            active.remove(&self.key);
+        }
+    }
+}
+
+const CLAUDE_UNCONFIRMED: &str = "Claude did not confirm the follow-up. Check the chat before sending it again.";
+
+#[tauri::command]
+async fn claude_follow_up(
+    procs: tauri::State<'_, ClaudeState>,
+    conv_id: String,
+    run_id: String,
+    follow_up_id: String,
+    text: String,
+) -> Result<bool, String> {
+    procs.follow_up(conv_id, run_id, follow_up_id, text).await
 }
 
 #[derive(Default)]
@@ -258,6 +301,31 @@ impl AskReplies {
 const MAX_WARM_PROCS: usize = 4;
 
 impl ClaudeState {
+    fn inbox(&self, conv_id: &str, run_id: String) -> ClaudeInbox<'_> {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let key = (conv_id.to_string(), run_id);
+        if let Ok(mut active) = self.follow_ups.lock() {
+            active.insert(key.clone(), tx);
+        }
+        ClaudeInbox { state: self, key, rx }
+    }
+
+    async fn follow_up(&self, conv_id: String, run_id: String, id: String, text: String) -> Result<bool, String> {
+        let tx = self.follow_ups.lock().ok().and_then(|m| m.get(&(conv_id, run_id)).cloned());
+        let Some(tx) = tx else { return Ok(false) };
+        if text.trim().is_empty() || id.is_empty() {
+            return Ok(false);
+        }
+        let (reply, result) = tokio::sync::oneshot::channel();
+        if tx.try_send(ClaudeFollowUp { id, text, reply: Some(reply) }).is_err() {
+            return Ok(false);
+        }
+        match tokio::time::timeout(std::time::Duration::from_secs(10), result).await {
+            Ok(Ok(written)) => Ok(written),
+            _ => Err(CLAUDE_UNCONFIRMED.to_string()),
+        }
+    }
+
     async fn slot(&self, conv_id: &str) -> ClaudeSlot {
         let mut map = self.slots.lock().await;
         map.entry(conv_id.to_string()).or_default().clone()
@@ -1380,6 +1448,7 @@ async fn codex_chat(
     app: tauri::AppHandle,
     cancel: tauri::State<'_, ChatCancel>,
     interrupt: tauri::State<'_, ChatInterrupt>,
+    routes: tauri::State<'_, codex_follow_up::Routes>,
     replies: tauri::State<'_, AskReplies>,
     prompt: String,
     cwd: Option<String>,
@@ -1397,6 +1466,7 @@ async fn codex_chat(
     use tokio::io::{AsyncBufReadExt, BufReader};
     cancel.clear(&conv_id);
     interrupt.clear(&conv_id);
+    let mut follow_ups = routes.attach(&conv_id, &run_id)?;
     replies.take(&conv_id);
     let bin = local_cli::find("codex").ok_or("Codex isn't installed. Settings, Connections, Codex has an Install button.")?;
     let dir = cwd
@@ -1531,6 +1601,13 @@ async fn codex_chat(
                     codex_send(&mut stdin, v).await?;
                 }
             }
+            if interrupt_sent.is_none() {
+                if let Some(id) = turn_id.as_deref() {
+                    if let Some(request) = follow_ups.next(&thread_id, id) {
+                        codex_send(&mut stdin, request).await?;
+                    }
+                }
+            }
             let line = match tokio::time::timeout(std::time::Duration::from_millis(100), lines.next_line()).await {
                 Ok(Ok(Some(l))) => l,
                 Ok(Ok(None)) => return Err("Codex stopped without an answer.".into()),
@@ -1551,6 +1628,7 @@ async fn codex_chat(
                 continue;
             }
             if method.is_empty() {
+                follow_ups.acknowledge(&v, |line| { let _ = on_chunk.send(line); });
                 let reply_id = v.get("id").and_then(|x| x.as_u64());
                 if reply_id == Some(5) {
                     if v.get("error").is_some() {
@@ -1581,6 +1659,9 @@ async fn codex_chat(
             }
             if method.starts_with("mcpServer/") || (method.starts_with("account/") && method != "account/rateLimits/updated") {
                 continue;
+            }
+            if method == "turn/completed" {
+                follow_ups.finish(&mut lines, |event| { let _ = on_chunk.send(event); }).await;
             }
             let _ = on_chunk.send(line);
             if method == "turn/completed" {
@@ -1650,8 +1731,18 @@ async fn codex_models() -> Result<Vec<serde_json::Value>, String> {
     outcome
 }
 
+struct ClaudeDelivery {
+    uuid: String,
+    id: String,
+    text: String,
+    result_at: Option<std::time::Instant>,
+}
+
 #[derive(Default)]
 struct ClaudeTurn {
+    initial_uuid: Option<String>,
+    delivered: HashSet<String>,
+    pending: Option<ClaudeDelivery>,
     background: HashSet<String>,
     unnamed: usize,
     result_seen: bool,
@@ -1659,12 +1750,59 @@ struct ClaudeTurn {
 }
 
 impl ClaudeTurn {
+    async fn send_follow_up(&mut self, mut message: ClaudeFollowUp, stdin: &mut (impl tokio::io::AsyncWrite + Unpin)) -> Result<(), String> {
+        use tokio::io::AsyncWriteExt;
+        if self.delivered.contains(&message.id) {
+            let _ = message.reply.take().unwrap().send(true);
+            return Ok(());
+        }
+        if self.initial_uuid.is_some() || self.pending.is_some() || !self.awaiting.is_empty() {
+            return Ok(());
+        }
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let mut line = serde_json::json!({
+            "type": "user", "uuid": uuid,
+            "message": { "role": "user", "content": [{ "type": "text", "text": message.text }] }
+        }).to_string();
+        line.push('\n');
+        let reply = message.reply.take().unwrap();
+        if reply.is_closed() {
+            return Ok(());
+        }
+        let write = async {
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.flush().await
+        };
+        if !matches!(tokio::time::timeout(std::time::Duration::from_secs(5), write).await, Ok(Ok(()))) {
+            return Err(CLAUDE_UNCONFIRMED.to_string());
+        }
+        self.delivered.insert(message.id.clone());
+        self.pending = Some(ClaudeDelivery {
+            uuid, id: std::mem::take(&mut message.id), text: std::mem::take(&mut message.text), result_at: None,
+        });
+        self.result_seen = false;
+        let _ = reply.send(true);
+        Ok(())
+    }
+
+    fn replay(&mut self, line: &str) -> Option<String> {
+        let pending = self.pending.as_ref()?;
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        if v["type"] != "user" || v["isReplay"] != true || v["uuid"] != pending.uuid || !v["parent_tool_use_id"].is_null() {
+            return None;
+        }
+        let event = serde_json::json!({ "type": "alter_follow_up", "followUpId": pending.id, "text": pending.text });
+        self.pending = None;
+        self.result_seen = false;
+        Some(event.to_string())
+    }
+
     fn can_reuse(&self, interrupted: bool, pending_output: bool) -> bool {
         self.settled() && !interrupted && !pending_output
     }
 
     fn settled(&self) -> bool {
-        self.result_seen && self.background.is_empty() && self.unnamed == 0 && self.awaiting.is_empty()
+        self.pending.is_none() && self.result_seen && self.background.is_empty() && self.unnamed == 0 && self.awaiting.is_empty()
     }
 
     fn event(&mut self, line: &str) -> bool {
@@ -1674,8 +1812,12 @@ impl ClaudeTurn {
         let task_id = v["task_id"].as_str();
         match (kind, subtype) {
             ("result", _) => {
-                self.result_seen = true;
                 self.awaiting.clear();
+                if let Some(pending) = self.pending.as_mut() {
+                    pending.result_at.get_or_insert_with(std::time::Instant::now);
+                    return false;
+                }
+                self.result_seen = true;
                 return self.settled() || v["is_error"] == true || subtype.starts_with("error");
             }
             ("system", "background_tasks_changed") => {
@@ -1708,6 +1850,9 @@ impl ClaudeTurn {
                 }
             }
             ("assistant" | "user" | "stream_event", _) if v["parent_tool_use_id"].is_null() => {
+                if kind == "user" && v["isReplay"] == true && self.initial_uuid.as_ref().is_some_and(|id| v["uuid"] == *id) {
+                    self.initial_uuid = None;
+                }
                 self.result_seen = false;
             }
             _ => {}
@@ -1746,6 +1891,63 @@ mod local_turn_tests {
     const FIRST: &str = r#"{"type":"system","subtype":"task_notification","task_id":"a"}"#;
     const SECOND: &str = r#"{"type":"system","subtype":"task_notification","task_id":"b"}"#;
     const RESULT: &str = r#"{"type": "result", "subtype": "success"}"#;
+
+    #[tokio::test]
+    async fn claude_follow_up_waits_for_the_right_replay_before_finishing() {
+        let state = ClaudeState::default();
+        let mut inbox = state.inbox("chat", "run".into());
+        let mut turn = ClaudeTurn::default();
+        let mut stdin = Vec::new();
+        turn.initial_uuid = Some("first".into());
+        assert!(!turn.event(r#"{"type":"user","isReplay":true,"uuid":"other"}"#));
+        let (result, ()) = tokio::join!(biased;
+            state.follow_up("chat".into(), "run".into(), "msg".into(), "Add tests".into()),
+            async { turn.send_follow_up(inbox.rx.try_recv().unwrap(), &mut stdin).await.unwrap() }
+        );
+        assert_eq!(result, Ok(false));
+        assert!(stdin.is_empty());
+        assert!(!turn.event(r#"{"type":"user","isReplay":true,"uuid":"first"}"#));
+        for _ in 0..2 {
+            let (result, ()) = tokio::join!(biased;
+                state.follow_up("chat".into(), "run".into(), "msg".into(), "Add tests".into()),
+                async { turn.send_follow_up(inbox.rx.try_recv().unwrap(), &mut stdin).await.unwrap() }
+            );
+            assert_eq!(result, Ok(true));
+        }
+        let mut echo: serde_json::Value = serde_json::from_slice(&stdin).unwrap();
+        assert_eq!(echo["message"]["content"][0]["text"], "Add tests");
+        assert!(!turn.event(RESULT));
+        assert!(!turn.settled());
+        assert!(turn.replay(&echo.to_string()).is_none());
+        assert!(turn.replay(r#"{"type":"user","isReplay":true,"uuid":"old"}"#).is_none());
+        echo["isReplay"] = true.into();
+        let marker = turn.replay(&echo.to_string()).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&marker).unwrap(),
+            serde_json::json!({"type":"alter_follow_up","followUpId":"msg","text":"Add tests"}));
+        assert!(turn.replay(&echo.to_string()).is_none());
+        assert!(!turn.settled());
+        assert!(turn.event(RESULT));
+    }
+
+    #[tokio::test]
+    async fn claude_follow_up_only_queues_unwritten_messages() {
+        let state = ClaudeState::default();
+        let inbox = state.inbox("chat", "run".into());
+        let send = |chat: &str, run: &str| state.follow_up(chat.into(), run.into(), "msg".into(), "test".into());
+        assert_eq!(send("other", "run").await, Ok(false));
+        assert_eq!(send("chat", "old").await, Ok(false));
+        let (result, ()) = tokio::join!(biased; send("chat", "run"), async { drop(inbox) });
+        assert_eq!(result, Ok(false));
+        assert_eq!(send("chat", "run").await, Ok(false));
+        let mut inbox = state.inbox("chat", "run".into());
+        let mut turn = ClaudeTurn::default();
+        let (mut stdin, peer) = tokio::io::duplex(256);
+        drop(peer);
+        let (result, ()) = tokio::join!(biased; send("chat", "run"), async {
+            assert!(turn.send_follow_up(inbox.rx.try_recv().unwrap(), &mut stdin).await.is_err());
+        });
+        assert_eq!(result, Err(CLAUDE_UNCONFIRMED.to_string()));
+    }
 
     #[test]
     fn claude_waits_for_both_agents_but_accepts_a_single_final_answer() {
@@ -1837,6 +2039,7 @@ async fn claude_code(
     prompt: String,
     cwd: Option<String>,
     conv_id: String,
+    run_id: String,
     session_id: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -1887,6 +2090,7 @@ async fn claude_code(
             .arg("--input-format").arg("stream-json")
             .arg("--output-format").arg("stream-json")
             .arg("--verbose")
+            .arg("--replay-user-messages")
             .arg("--include-partial-messages") // stream tokens as they arrive
             .arg("--permission-prompt-tool").arg("stdio");
         if perm == "chat" {
@@ -1963,7 +2167,7 @@ async fn claude_code(
         });
     }
 
-    // Send this turn's user message on the (possibly warm) process's stdin.
+    let initial_uuid = uuid::Uuid::new_v4().to_string();
     {
         let p = guard.as_mut().unwrap();
         let mut content = vec![serde_json::json!({ "type": "text", "text": prompt })];
@@ -1975,6 +2179,7 @@ async fn claude_code(
         }
         let mut msg = serde_json::json!({
             "type": "user",
+            "uuid": initial_uuid,
             "message": { "role": "user", "content": content }
         })
         .to_string();
@@ -1989,7 +2194,8 @@ async fn claude_code(
     const INTERRUPT_GRACE_SECS: u64 = 8;
     let mut last_output = std::time::Instant::now();
     let mut interrupted_at: Option<std::time::Instant> = None;
-    let mut turn = ClaudeTurn::default();
+    let mut turn = ClaudeTurn { initial_uuid: Some(initial_uuid), ..ClaudeTurn::default() };
+    let mut inbox = procs.inbox(&conv_id, run_id);
     loop {
         if cancel.is_cancelled(&conv_id) {
             if let Some(mut old) = guard.take() {
@@ -2009,6 +2215,8 @@ async fn claude_code(
             let _ = p.stdin.write_all(req.as_bytes()).await;
             let _ = p.stdin.flush().await;
             interrupted_at = Some(std::time::Instant::now());
+            turn.pending = None;
+            inbox.rx.close();
             let _ = on_chunk.send("{\"type\":\"alter_interrupted\"}".to_string());
         }
         // If the CLI doesn't honour the interrupt in time, fall back to killing it;
@@ -2020,6 +2228,18 @@ async fn claude_code(
             break;
         }
         let p = guard.as_mut().unwrap();
+        if turn.pending.as_ref().and_then(|pending| pending.result_at).is_some_and(|at| at.elapsed().as_secs() >= 20) {
+            guard.take();
+            return Err(CLAUDE_UNCONFIRMED.to_string());
+        }
+        if let Ok(message) = inbox.rx.try_recv() {
+            if interrupted_at.is_none() {
+                if let Err(error) = turn.send_follow_up(message, &mut p.stdin).await {
+                    guard.take();
+                    return Err(error);
+                }
+            }
+        }
         for mut reply in replies.take(&conv_id) {
             reply.push('\n');
             if p.stdin.write_all(reply.as_bytes()).await.is_err() || p.stdin.flush().await.is_err() {
@@ -2036,6 +2256,10 @@ async fn claude_code(
         match tokio::time::timeout(std::time::Duration::from_millis(100), p.rx.recv()).await {
             Ok(Some(line)) => {
                 last_output = std::time::Instant::now();
+                if let Some(marker) = turn.replay(&line) {
+                    let _ = on_chunk.send(marker);
+                    continue;
+                }
                 let done = turn.event(&line);
                 if !line.trim().is_empty() {
                     let _ = on_chunk.send(line);
@@ -2990,6 +3214,7 @@ pub fn run() {
         .manage(browser::BrowserState::default())
         .manage(ChatCancel::default())
         .manage(ChatInterrupt::default())
+        .manage(codex_follow_up::Routes::default())
         .manage(ClaudeState::default())
         .manage(AskReplies::default())
         .manage(browser_pane::PaneState::default())
@@ -3013,6 +3238,7 @@ pub fn run() {
             codex_chat,
             codex_models,
             codex_interrupt,
+            codex_follow_up::codex_follow_up,
             local_cli::cli_status,
             local_cli::cli_login,
             local_cli::cli_login_terminal,
@@ -3039,6 +3265,7 @@ pub fn run() {
             cancel_chat,
             test_connection,
             claude_code,
+            claude_follow_up,
             claude_close,
             claude_interrupt,
             agent_reply,

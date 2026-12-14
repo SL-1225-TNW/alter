@@ -428,6 +428,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     () => (localStorage.getItem("alter.theme") as "system" | "light" | "dark") || "system"
   );
   const abortsRef = useRef<Record<string, AbortController>>({}); // one per streaming conversation
+  const liveRuns = useRef<Record<string, { id: string; provider: "codex" | "claude"; connection?: string; model: string; mode: string }>>({});
   const codexRunsRef = useRef<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -443,6 +444,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const cwd = active ? active.folder || null : folder;
   const folderInSidebar = !hideSidebar && sidebarShowsFolder(active, projects, activeProjectId, cwd);
   const activeStreaming = !!activeId && streamingIds.includes(activeId);
+  const liveRun = activeId ? liveRuns.current[activeId] : undefined;
+  const canFollowUp = liveRun && liveRun.connection === settings.activeConnectionId &&
+    liveRun.model === settings.model && liveRun.mode === (settings.mode ?? "auto") &&
+    !attachments.length && !editAt && !active?.queue?.length && !active?.peer;
   const renderItems = useMemo(() => active ? groupMessages(active.messages, activeStreaming) : [], [active?.messages, activeStreaming]);
   // The bar above the composer: PRs this chat opened, plus the working folder's
   // own open PR, minus the ones dismissed here. Oldest first, newest by the input.
@@ -1204,10 +1209,28 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     }
 
     const targetId = opts?.targetConvId ?? (opts?.forceNew ? null : activeId);
-    // If that conversation is mid-generation, queue this message to auto-send when it finishes.
     if (targetId && (streamingIds.includes(targetId) || abortsRef.current[targetId])) {
       if (opts?.onPeerReply) return;
-      updateConversation(targetId, (c) => ({ ...c, queue: [...(c.queue ?? []), { text, display: opts?.display, attachments: atts }] }));
+      if (opts?.text === undefined && targetId === activeId && canFollowUp && liveRun &&
+          liveRuns.current[targetId] === liveRun && !interruptsRef.current[targetId]) {
+        const followUpId = newId();
+        const runId = liveRun.id;
+        const message = { id: followUpId, runId, text: shown, quote: q ?? undefined, createdAt: Date.now() };
+        setInput("");
+        atBottomRef.current = true;
+        updateConversation(targetId, c => ({ ...c, followUps: [...(c.followUps ?? []), message] }));
+        try {
+          const sent = await invoke<boolean>(liveRun.provider + "_follow_up", { convId: targetId, runId, text, followUpId });
+          if (sent === false) updateConversation(targetId, c => c.followUps?.some(m => m.id === followUpId) ? {
+            ...c, followUps: c.followUps.filter(m => m.id !== followUpId),
+            queue: [...(c.queue ?? []), { text: typed, quote: q ?? undefined }],
+          } : c);
+        } catch {
+          updateConversation(targetId, c => ({ ...c, followUps: c.followUps?.map(m => m.id === followUpId ? { ...m, uncertain: true } : m) }));
+        }
+        return;
+      }
+      updateConversation(targetId, (c) => ({ ...c, queue: [...(c.queue ?? []), { text: typed, quote: q ?? undefined, display: opts?.display, attachments: atts }] }));
       if (opts?.text === undefined) {
         setInput("");
         setAttachments([]);
@@ -1337,6 +1360,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       setInflight(convId!, false);
       setStreamingIds((ids) => ids.filter((x) => x !== convId));
       delete abortsRef.current[convId!];
+      delete liveRuns.current[convId!];
       delete codexRunsRef.current[convId!];
       delete streamCtlsRef.current[convId!];
     };
@@ -1405,7 +1429,21 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     if (isLocalAgentUrl(settings.baseUrl)) {
       try {
         const onCodex = isCodexUrl(settings.baseUrl);
-        const runId = onCodex ? newId() : "";
+        const runId = newId();
+        if (!opts?.onPeerReply) liveRuns.current[convId!] = {
+          id: runId, provider: onCodex ? "codex" : "claude", connection: settings.activeConnectionId, model: settings.model, mode,
+        };
+        const receiveFollowUp = (id: string) => {
+          progress("Thinking");
+          updateConversation(convId!, c => {
+            const follow = c.followUps?.find(m => m.id === id && m.runId === runId);
+            if (!follow) return c;
+            const history = c.messages.slice();
+            if (history[history.length - 1]?.role === "assistant" && !history[history.length - 1]?.content) history.pop();
+            history.push({ role: "user", content: follow.text, quote: follow.quote, createdAt: follow.createdAt }, { role: "assistant", content: "" });
+            return { ...c, messages: history, followUps: c.followUps?.filter(m => m.id !== id) };
+          });
+        };
         if (onCodex) codexRunsRef.current[convId!] = runId;
         progress("Thinking");
         const here = conversations.find((c) => c.id === convId);
@@ -1494,7 +1532,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             (list) => setAgents((a) => ({ ...a, [convId!]: list })),
             progress,
             priorConv?.bridge?.room,
-            setCodexUsage
+            setCodexUsage, receiveFollowUp
           );
           const reply: Message = { ...assistantMessage(r.content), localReply: "codex" };
           updateConversation(convId, (c) => ({
@@ -1537,7 +1575,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           (settings.connections ?? []).find((c) => c.id === settings.activeConnectionId)?.apiKey,
           progress,
           priorConv?.bridge?.room,
-          setClaudeUsage
+          setClaudeUsage, receiveFollowUp, runId
         );
         const reply: Message = { ...assistantMessage(content), localReply: "claude" };
         updateConversation(convId, (c) => ({
@@ -2677,7 +2715,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     c.run();
   };
   const queueButton = activeStreaming && !readingFiles && (input.trim() || attachments.length > 0) && (
-    <button onClick={() => send()} className="h-8 shrink-0 rounded-md px-1.5 text-[0.8125rem] font-medium text-[var(--txt)] hover:bg-[var(--panel-2)]" title="Send after this turn finishes">Queue</button>
+    <button onClick={() => send()} className="h-8 shrink-0 rounded-md px-1.5 text-[0.8125rem] font-medium text-[var(--txt)] hover:bg-[var(--panel-2)]" aria-label={canFollowUp ? "Send while running" : "Queue"} title={canFollowUp ? "Send without stopping work" : "Send after this turn finishes"}>{canFollowUp ? "Send" : "Queue"}</button>
   );
   const composerModel = missingConnection ? "Choose connection"
     : settings.model === "claude-code" ? "Claude Code"
@@ -3153,6 +3191,18 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                   </div>
                 ))(item.m, item.i)
               )}
+              {active?.followUps?.map(m => {
+                const uncertain = m.uncertain || liveRun?.id !== m.runId;
+                return <div key={m.id} className="flex flex-col items-end gap-1">
+                  <div className="max-w-[80%] whitespace-pre-wrap rounded-xl bg-[var(--panel-2)] px-4 py-2.5 text-sm [overflow-wrap:anywhere]">{m.quote && <blockquote className="mb-1 truncate border-l-2 pl-2 text-xs text-[var(--txt-dim)]">{m.quote}</blockquote>}{m.text}</div>
+                  {uncertain && <div className="flex items-center gap-2 text-xs text-[var(--txt-dim)]" role="status">
+                    Delivery unconfirmed. Check the reply before resending.
+                    <button className="underline" onClick={() => updateConversation(active.id, c => ({
+                      ...c, followUps: c.followUps?.filter(f => f.id !== m.id)
+                    }))}>Dismiss</button>
+                  </div>}
+                </div>;
+              })}
               {activeId &&
                 (active?.queue ?? []).map((q, k) => (
                   <div key={`q${k}`} className="flex justify-end animate-fade-up">
@@ -3161,7 +3211,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                         {activeStreaming ? "Queued until this turn finishes" : "Choose a connection to send this message"}
                         <span className="ml-auto flex items-center gap-2 whitespace-nowrap">
                           {activeStreaming && k === 0 && (
-                            <button type="button" className="min-h-6 text-[var(--txt)] underline" onClick={() => interrupt(activeId)} title="Interrupt the current turn and send this message">Send now</button>
+                            <button type="button" className="min-h-6 text-[var(--txt)] underline" onClick={() => interrupt(activeId)} title="Interrupt the current turn and send this message">Interrupt and send</button>
                           )}
                           <button
                             type="button"
@@ -3176,6 +3226,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                           </button>
                         </span>
                       </span>
+                      {q.quote && <blockquote className="mb-1 truncate border-l-2 pl-2 text-xs">{q.quote}</blockquote>}
                       {[q.display ?? q.text, ...(q.attachments ?? []).map((a) => a.name)].filter(Boolean).join("\n")}
                     </div>
                   </div>

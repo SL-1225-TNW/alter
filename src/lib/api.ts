@@ -550,7 +550,8 @@ export async function codexChat(
   onAgents?: (agents: AgentRun[]) => void,
   onProgress?: (phase: string) => void,
   room?: string,
-  onUsage?: (reading: UsageReading) => void
+  onUsage?: (reading: UsageReading) => void,
+  onFollowUp?: (id: string) => void
 ): Promise<{ content: string; interrupted: boolean; threadId: string | null; tokens: number | null }> {
   let streamed = "";
   let base = "";
@@ -645,6 +646,13 @@ export async function codexChat(
   channel.onmessage = (line: string) => {
     try {
       const ev = JSON.parse(line);
+      if (ev.type === "alter_follow_up" && ev.followUpId) {
+        if (streamed) onDelta(streamed);
+        smoother.reset();
+        streamed = base = current = "";
+        onFollowUp?.(ev.followUpId);
+        return;
+      }
       if (ev.type === "alter_progress") {
         onProgress?.(ev.phase === "output" ? "Receiving tool output" : "Thinking");
         return;
@@ -871,7 +879,9 @@ export async function claudeCodeChat(
   apiKey?: string,
   onProgress?: (phase: string) => void,
   room?: string,
-  onUsage?: (reading: UsageReading) => void
+  onUsage?: (reading: UsageReading) => void,
+  onFollowUp?: (id: string) => void,
+  runId: string = crypto.randomUUID()
 ): Promise<{ content: string; interrupted: boolean; sessionId: string | null; costUsd: number | null; tokens: number | null }> {
   let streamed = ""; // text of the current segment (reset at each tool boundary)
   let result = ""; // authoritative final answer from the result event
@@ -891,6 +901,14 @@ export async function claudeCodeChat(
   channel.onmessage = (line: string) => {
     try {
       const ev = JSON.parse(line);
+      if (ev.type === "alter_follow_up" && ev.followUpId) {
+        if (streamed) onDelta(streamed);
+        smoother.reset();
+        streamed = result = "";
+        failure = "Claude Code stopped before finishing the turn.";
+        onFollowUp?.(ev.followUpId);
+        return;
+      }
       if (ev.session_id && ev.session_id !== sid) {
         sid = ev.session_id;
         onSession?.(sid!);
@@ -1079,7 +1097,7 @@ export async function claudeCodeChat(
   if (signal.aborted) throw new DOMException("Stopped", "AbortError");
   signal.addEventListener("abort", onAbort);
   try {
-    await runLocalStream("claude_code", { prompt, images, cwd, convId, sessionId, model, effort, permissionMode, ...await localContext(permissionMode, room, "claude"), apiKey: apiKey || null }, channel);
+    await runLocalStream("claude_code", { prompt, images, cwd, convId, runId, sessionId, model, effort, permissionMode, ...await localContext(permissionMode, room, "claude"), apiKey: apiKey || null }, channel);
   } finally {
     signal.removeEventListener("abort", onAbort);
     smoother.finish();
