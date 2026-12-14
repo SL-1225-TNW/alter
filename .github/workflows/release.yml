@@ -176,7 +176,7 @@ jobs:
           node-version: 22
       - name: Install update signature verifier
         run: sudo apt-get update && sudo apt-get install -y minisign
-      - name: Verify installers and prepare draft
+      - name: Verify installers and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -208,3 +208,4 @@ jobs:
             esac
           done
           gh release create "$tag" "${files[@]}" --draft --target "$GITHUB_SHA" --title "Alter $tag" --generate-notes
+          gh release edit "$tag" --draft=false --latest
