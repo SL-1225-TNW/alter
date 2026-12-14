@@ -197,4 +197,14 @@ jobs:
           fi
           node scripts/update-manifest.mjs installers > release-files.txt
           mapfile -t files < release-files.txt
+          for f in "${files[@]}"; do
+            name=$(basename "$f")
+            case "$name" in
+              *.dmg|*.AppImage|*.deb|*.exe|*.msi)
+                stable="$(dirname "$f")/${name/_${version}_/_}"
+                cp "$f" "$stable"
+                files+=("$stable")
+                ;;
+            esac
+          done
           gh release create "$tag" "${files[@]}" --draft --target "$GITHUB_SHA" --title "Alter $tag" --generate-notes
