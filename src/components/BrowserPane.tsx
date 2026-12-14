@@ -148,11 +148,11 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
           disabled={starting}
           onClick={() => void act("agent_browser_open")}
           className="h-7 rounded-md px-2 text-[0.8125rem] text-[var(--txt-dim)] hover:bg-[var(--panel-2)] hover:text-[var(--txt)]"
-          title="Switch to a separate browser window. This restarts a hidden browser."
+          title="Show this browser in its own window. The page reloads."
         >
-          Window
+          Open in window
         </button>
-        <PanelClose onClose={onClose} label="Close browser pane" />
+        <PanelClose onClose={onClose} label="Hide browser panel" hint="Hide this panel. The browser keeps running." />
       </div>
       <div className="relative min-h-0 flex-1 overflow-auto bg-[var(--panel)]">
         {state === "live" && shot && (
