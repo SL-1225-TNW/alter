@@ -105,7 +105,6 @@ export default function MemoryImport({ existing, onImport, onClose }: Props) {
               value={raw}
               onChange={(e) => {
                 setRaw(e.target.value);
-                setDropped([]);
               }}
               rows={5}
               placeholder="- Prefers short answers&#10;- Works on Frappe Framework"
