@@ -137,13 +137,14 @@ export default function Sidebar({
   const scoped = activeProjectId
     ? conversations.filter((c) => sidebarProject(c, projects)?.id === activeProjectId)
     : conversations;
-  const visibleText = (m: Conversation["messages"][number]) =>
-    m.hidden ? "" : (m.content ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const typedText = (m: Conversation["messages"][number]) => (m.hidden ? "" : (m.content ?? "").replace(/\s+/g, " "));
+  const visibleText = (m: Conversation["messages"][number]) => typedText(m).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
   const snippet = (c: Conversation) => {
     for (const m of c.messages) {
-      const text = visibleText(m);
-      const at = text.toLowerCase().indexOf(q);
-      if (at >= 0) return (at > 20 ? "…" : "") + text.slice(Math.max(0, at - 20), at + q.length + 60);
+      for (const text of m.role === "user" ? [visibleText(m), typedText(m)] : [visibleText(m)]) {
+        const at = text.toLowerCase().indexOf(q);
+        if (at >= 0) return (at > 20 ? "…" : "") + text.slice(Math.max(0, at - 20), at + q.length + 60);
+      }
     }
     return "";
   };
@@ -151,7 +152,7 @@ export default function Sidebar({
     ? scoped.filter(
         (c) =>
           c.title.toLowerCase().includes(q) ||
-          c.messages.some((m) => visibleText(m).toLowerCase().includes(q))
+          c.messages.some((m) => visibleText(m).toLowerCase().includes(q) || (m.role === "user" && typedText(m).toLowerCase().includes(q)))
       )
     : scoped;
   const filtered = [...matched].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
