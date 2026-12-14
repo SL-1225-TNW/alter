@@ -4,6 +4,13 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+pub mod signed;
+
+#[tauri::command]
+pub fn set_auto_update(enabled: bool) -> Result<(), String> {
+    signed::set(enabled)
+}
+
 pub static BUSY: AtomicBool = AtomicBool::new(false);
 static READY: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 static CHECK: Mutex<()> = Mutex::new(());
@@ -221,6 +228,9 @@ fn write_swap(new_app: &std::path::Path, head: &str, mode: &str) -> bool {
 }
 
 pub fn start(app: AppHandle) {
+    if signed::supported() {
+        return signed::start(app);
+    }
     if use_releases() || installed_app().is_none() || env!("ALTER_BUILD_COMMIT").is_empty() {
         return;
     }
@@ -245,6 +255,9 @@ pub fn start(app: AppHandle) {
 
 #[tauri::command]
 pub fn update_now(app: AppHandle, _s: State<'_, crate::bridge::BridgeState>) -> String {
+    if signed::supported() {
+        return signed::request();
+    }
     if use_releases() {
         return "Download the latest installer from GitHub Releases.".into();
     }

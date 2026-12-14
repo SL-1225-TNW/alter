@@ -13,9 +13,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      contents: read
     outputs:
       verified: ${{ steps.lookup.outputs.verified }}
     steps:
+      - name: Require a release commit from master
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ancestor=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...master" --jq '.merge_base_commit.sha')
+          test "$ancestor" = "$GITHUB_SHA" || { echo "Tag commit must be on master"; exit 1; }
       - name: Check the master run for this commit
         id: lookup
         env:
@@ -55,9 +63,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            bundles: dmg
+            bundles: app,dmg
           - os: macos-15-intel
-            bundles: dmg
+            bundles: app,dmg
           - os: ubuntu-22.04
             bundles: appimage,deb
           - os: windows-latest
@@ -86,9 +94,33 @@ jobs:
       - run: npm ci
       - name: Package the verified commit
         shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
-          echo '{"build":{"beforeBuildCommand":"npx vite build"}}' > packaging.json
+          signed=false
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+            test "$GITHUB_REF_NAME" = "v$version" || { echo "Tag must match v$version"; exit 1; }
+            test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "Missing updater signing key"; exit 1; }
+            signed=true
+          fi
+          printf '{"build":{"beforeBuildCommand":"npx vite build"},"bundle":{"createUpdaterArtifacts":%s}}' "$signed" > packaging.json
           npm run tauri build -- --config packaging.json --bundles "${{ matrix.bundles }}"
+
+      - name: Keep both Mac updater archives
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        shell: bash
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          case "$RUNNER_ARCH" in
+            ARM64) arch=aarch64 ;;
+            X64) arch=x64 ;;
+            *) exit 1 ;;
+          esac
+          cd src-tauri/target/release/bundle/macos
+          mv Alter.app.tar.gz "Alter_${version}_$arch.app.tar.gz"
+          mv Alter.app.tar.gz.sig "Alter_${version}_$arch.app.tar.gz.sig"
 
       - name: Check two-way session messaging
         if: matrix.os == 'macos-latest'
@@ -115,10 +147,15 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
+            src-tauri/target/release/bundle/appimage/*.AppImage.sig
+            src-tauri/target/release/bundle/msi/*.msi.sig
+            src-tauri/target/release/bundle/nsis/*.exe.sig
           if-no-files-found: error
 
   draft:
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'push' }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -134,6 +171,11 @@ jobs:
           pattern: alter-*
           path: installers
           merge-multiple: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install update signature verifier
+        run: sudo apt-get update && sudo apt-get install -y minisign
       - name: Verify installers and prepare draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -153,11 +195,6 @@ jobs:
             echo "A release already exists for $tag. Review it before building another version."
             exit 1
           fi
-          files=()
-          for suffix in aarch64.dmg x64.dmg amd64.AppImage amd64.deb x64_en-US.msi x64-setup.exe; do
-            file="Alter_${version}_$suffix"
-            path=$(find installers -type f -name "$file")
-            test -s "$path" || { echo "Missing or empty installer: $file"; exit 1; }
-            files+=("$path")
-          done
+          node scripts/update-manifest.mjs installers > release-files.txt
+          mapfile -t files < release-files.txt
           gh release create "$tag" "${files[@]}" --draft --target "$GITHUB_SHA" --title "Alter $tag" --generate-notes

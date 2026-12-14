@@ -482,6 +482,7 @@ async fn app_update() -> serde_json::Value {
 fn app_version_info() -> serde_json::Value {
     let root = bridge::repo_root();
     let releases = updater::use_releases();
+    let auto = updater::signed::supported();
     let head = if releases {
         String::new()
     } else {
@@ -498,7 +499,9 @@ fn app_version_info() -> serde_json::Value {
         "root": if releases { String::new() } else { root.display().to_string() },
         "head": head,
         "version": env!("CARGO_PKG_VERSION"),
-        "releases": releases,
+        "releases": releases && !auto,
+        "autoSupported": auto,
+        "autoEnabled": updater::signed::enabled(),
     })
 }
 
@@ -2985,6 +2988,7 @@ pub fn run() {
         .manage(AskReplies::default())
         .manage(browser_pane::PaneState::default())
         .manage(bridge::BridgeState::default())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
@@ -3042,6 +3046,7 @@ pub fn run() {
             claude_title,
             keep_awake,
             updater::update_now,
+            updater::set_auto_update,
             updater::update_status,
             load_conversations,
             save_conversations,
@@ -3093,7 +3098,7 @@ pub fn run() {
                 children::kill_all();
                 std::process::exit(0);
             });
-            if !std::env::args().any(|a| a == "--background") {
+            if !updater::signed::background_restart() && !std::env::args().any(|a| a == "--background") {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.show();
                 }
@@ -3179,12 +3184,21 @@ pub fn run() {
                     let _ = w.set_focus();
                 }
             }
+            if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
+                if updater::signed::before_exit(app) {
+                    api.prevent_exit();
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
-                bridge::kill_all_agents(app);
-                peers::stop();
-                agent_browser::stop_headless();
-                children::kill_all();
+                shutdown(app);
                 updater::install_on_exit();
             }
         });
+}
+
+fn shutdown(app: &tauri::AppHandle) {
+    bridge::kill_all_agents(app);
+    peers::stop();
+    agent_browser::stop_headless();
+    children::kill_all();
 }

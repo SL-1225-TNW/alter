@@ -4,7 +4,7 @@ Read this before changing Alter, whether you are a person or an agent. It covers
 
 ## What Alter is
 
-A macOS desktop chat app built with Tauri 2: a Rust backend (`src-tauri/`) and a React + Tailwind front end (`src/`). It talks to three kinds of model backends, runs agents with tools on this Mac, and ships a browser extension (`extension/`) that talks to the app over a local bridge. It is used daily from `/Applications/Alter.app`, which updates itself from `master` on GitHub.
+A macOS desktop chat app built with Tauri 2: a Rust backend (`src-tauri/`) and a React + Tailwind front end (`src/`). It talks to three kinds of model backends, runs agents with tools on this Mac, and ships a browser extension (`extension/`) that talks to the app over a local bridge. It is used daily from `/Applications/Alter.app`, which uses signed updates from GitHub Releases for downloaded builds and rebuilds from `master` for local source installs.
 
 ## Repo map
 
@@ -127,7 +127,7 @@ The same code builds for Linux and Windows. These are off there, on purpose:
 
 | Off | Where |
 | --- | --- |
-| Auto update (Settings, Update is hidden) | Linux, Windows |
+| Automatic installation | Linux deb packages |
 | Dictation (the mic button is hidden) | Linux, Windows |
 | Keep awake while a chat runs (`caffeinate`) | Linux, Windows |
 | Messaging Claude Code sessions (`peers.rs`) | Windows |
@@ -138,7 +138,11 @@ The app data folder is `~/.local/share/com.ejaaz.alter` on Linux and `%APPDATA%\
 
 On pull requests and pushes to `master`, `.github/workflows/checks.yml` runs the Node tests, TypeScript and Vite build, and locked Rust check on Linux. Pull requests do not package installers.
 
-A `v*` tag or manual run starts `.github/workflows/release.yml`. It reuses successful Checks from a push to `master` only for the exact release commit. For a simultaneous push and tag it waits up to ten minutes for Checks. If that result is unavailable or unsuccessful, the release runs Checks once before packaging. Each runner rebuilds the frontend assets with Vite and compiles the native app. The macOS messaging test and Windows startup check still run. A draft requires all four builds and all six versioned installers (Apple Silicon and Intel macOS DMGs, Linux AppImage and deb, Windows MSI and exe). Windows builds are unsigned, so SmartScreen warns on first start.
+A `v*` tag or manual run starts `.github/workflows/release.yml`. It reuses successful Checks from a push to `master` only for the exact release commit. For a simultaneous push and tag it waits up to ten minutes for Checks. If that result is unavailable or unsuccessful, the release runs Checks once before packaging. Each runner rebuilds the frontend assets with Vite and compiles the native app. The macOS messaging test and Windows startup check still run. Manual runs produce test installers without signing or creating a release. A release tag must point to a commit on `master` and match the app version. Windows SmartScreen may still warn because updater signatures are separate from Windows code signing.
+
+## Signed update test
+
+On Apple Silicon, run `cargo test --manifest-path src-tauri/Cargo.toml --features updater-test --test update_probe` after npm ci. This uses a loopback server, a temporary signing key and a disposable test bundle.
 
 ## Shipping
 
@@ -146,7 +150,15 @@ Commit to `master` and push right away. After every fix, publish a new GitHub re
 
 1. Bump the patch version in package.json, package-lock.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock and src-tauri/tauri.conf.json. Run the checks above.
 2. Commit the version change and push the matching `vX.Y.Z` tag with `master`.
-3. Wait for all four builds. Verify that the draft matches the tagged commit and contains all six installers. Publish it as latest and check the public download links.
+3. Wait for all four builds. Verify that the draft matches the tagged commit and contains 14 assets. These include six installers (two DMGs, AppImage, deb, MSI and exe), two Mac update archives, five signatures and `latest.json`. Publish it as latest and check the public download links.
+
+### Downloaded builds
+
+Set the GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for the updater key whose public half is in `src-tauri/tauri.conf.json`. Keep a secure backup. Existing installs only accept updates signed with the matching private key. Keep it out of source control, logs and release assets.
+
+Tagged packaging enables [Tauri updater artifacts](https://v2.tauri.app/plugin/updater/) and gives the two Mac archives distinct architecture names. The draft job runs `scripts/update-manifest.mjs` to check the six installers and verify each signed update with Minisign before writing `latest.json`. It points Apple Silicon and Intel Macs to separate archives, AppImage users to the AppImage and Windows users to the matching MSI or NSIS installer. Linux deb users update manually. Older builds without the signed updater need one manual upgrade.
+
+### Local macOS source builds
 
 - The installed app checks GitHub every 10 minutes. When `master` is ahead of `installed-commit`, it fast forwards this checkout, runs `npm run tauri build -- --bundles app` in the background (log in `update.log`), and installs the new build **only** when you quit Alter or while its window is closed and no chat or extension run is going. It never restarts under an open window. After a background install it comes back hidden in the menu bar.
 - A push that only changes files under `skills/` is not rebuilt. The updater pulls it and copies the skills into `~/.claude/skills` from the checkout, with no restart. The app always installs skills from the checkout on disk, falling back to the copy built into it.

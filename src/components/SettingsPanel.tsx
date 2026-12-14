@@ -273,9 +273,25 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
   const [browserNote, setBrowserNote] = useState<string | null>(null);
   const [openingBrowser, setOpeningBrowser] = useState(false);
   const [browserApp, setBrowserApp] = useState<string | null>(null);
-  type VersionInfo = { root: string; head: string; version: string; releases: boolean };
+  type VersionInfo = { root: string; head: string; version: string; releases: boolean; autoSupported: boolean; autoEnabled: boolean };
   const [version, setVersion] = useState<VersionInfo | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [savingAuto, setSavingAuto] = useState(false);
+  const [autoError, setAutoError] = useState(false);
+  const toggleAutoUpdate = async () => {
+    if (!version?.autoSupported || savingAuto) return;
+    const enabled = !version.autoEnabled;
+    setSavingAuto(true);
+    setAutoError(false);
+    try {
+      await invoke("set_auto_update", { enabled });
+      setVersion((current) => current && { ...current, autoEnabled: enabled });
+    } catch {
+      setAutoError(true);
+    } finally {
+      setSavingAuto(false);
+    }
+  };
   const [updateNote, setUpdateNote] = useState<{ ok: boolean; text: string; url?: string } | null>(null);
   const [updatePhase, setUpdatePhase] = useState("idle");
   useEffect(() => {
@@ -283,19 +299,33 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
     const apply = (u: { phase?: string; text: string }) => {
       if (!u.phase) return;
       setUpdatePhase(u.phase);
-      if (u.text) setUpdateNote({ ok: !/failed|couldn't|skipped/i.test(u.text), text: u.text });
+      if (u.text) setUpdateNote({ ok: u.phase !== "error" && !/failed|couldn['’]t|skipped/i.test(u.text), text: u.text });
     };
-    void invoke<{ phase: string; text: string }>("update_status").then((u) => u.phase !== "idle" && apply(u)).catch(() => {});
     let un: (() => void) | undefined;
     let gone = false;
-    void listen<{ phase?: string; text: string }>("alter://update", (e) => apply(e.payload)).then((u) => (gone ? u() : (un = u)));
+    let received = false;
+    void listen<{ phase?: string; text: string }>("alter://update", (e) => {
+      received = true;
+      apply(e.payload);
+    }).then(async (unsubscribe) => {
+      if (gone) return unsubscribe();
+      un = unsubscribe;
+      const current = await invoke<{ phase: string; text: string }>("update_status");
+      if (!gone && !received) apply(current);
+    }).catch(() => {});
     return () => {
       gone = true;
       un?.();
     };
   }, []);
-  const updateBusy = updating || ["checking", "building", "ready"].includes(updatePhase);
-  const updateLabel = updatePhase === "building" ? "Building…" : updatePhase === "ready" ? "Restarting…" : "Checking…";
+  const phaseLabels: Record<string, string> = {
+    checking: "Checking…",
+    building: "Building…",
+    downloading: "Downloading…",
+    ready: version?.autoSupported ? "Waiting…" : "Restarting…",
+    installing: "Installing…",
+  };
+  const updateLabel = phaseLabels[updatePhase] || (updating ? "Checking…" : "");
   const runUpdate = async () => {
     setUpdating(true);
     setUpdateNote(null);
@@ -551,7 +581,9 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
                     title="Update Alter"
                     desc={
                       <>
-                        {version.releases ? (
+                        {version.autoSupported ? (
+                          <>Installed version {version.version}.</>
+                        ) : version.releases ? (
                           <>Installed version {version.version}. Updates are installed manually from GitHub.</>
                         ) : (
                           <>Updates from <code className="text-xs">{version.root}</code>{version.head ? ` (checkout ${version.head})` : ""}.</>
@@ -573,9 +605,25 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
                       </>
                     }
                     control={
-                      <button onClick={() => void runUpdate()} disabled={updateBusy} className={`${action} disabled:opacity-60`}>
-                        {updateBusy ? updateLabel : version.releases ? "Check for updates" : "Update"}
+                      <button onClick={() => void runUpdate()} disabled={!!updateLabel} className={`${action} disabled:opacity-60`}>
+                        {updateLabel || (version.releases ? "Check for updates" : "Update")}
                       </button>
+                    }
+                  />
+                )}
+                {version?.autoSupported && (
+                  <Row
+                    title="Update automatically"
+                    desc={
+                      <>
+                        Install verified updates when the window is closed and work has finished. You can still select Update when this is off.
+                        {autoError && <span role="alert" className="mt-1 block text-red-400">Couldn’t save your preference. Try again.</span>}
+                      </>
+                    }
+                    control={
+                      <fieldset disabled={savingAuto} className="disabled:opacity-60">
+                        <Switch title="Update automatically" on={version.autoEnabled} onChange={() => void toggleAutoUpdate()} />
+                      </fieldset>
                     }
                   />
                 )}

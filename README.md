@@ -77,7 +77,7 @@ xattr -dr com.apple.quarantine /Applications/Alter.app
 
 **Linux.** Install the `.deb` with `sudo apt install ./Alter_*.deb`, or make the AppImage runnable with `chmod +x Alter_*.AppImage` and open it.
 
-**Updates.** Downloaded copies use [GitHub Releases](https://github.com/iamejaaz/alter/releases/latest). Go to **Settings → General → Check for updates**. If there is a newer release, select **Get installer**. Older versions may show **View releases**. Download the installer for your system, quit Alter after your chats finish, and replace the previous version. New commits on `master` reach downloads only when a release is published. Mac builds installed from a local source checkout can rebuild automatically.
+**Updates.** Supported macOS, Windows and Linux AppImage builds verify signed updates from [GitHub Releases](https://github.com/iamejaaz/alter/releases/latest). Automatic updates are on by default. Go to **Settings → General** to turn off **Update automatically** or choose **Update** to install the latest version once work finishes. For older versions or other packages, use **Check for updates** or **View releases** to find the installer. See [updating Alter](docs/setup.md#updating).
 
 **Platform support.** Dictation and keeping the computer awake during a chat work on macOS only. On Windows, messaging Claude Code sessions and opening a terminal to sign in a CLI aren't available yet, so run the command Alter shows in PowerShell.
 
