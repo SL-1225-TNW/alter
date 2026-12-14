@@ -1113,7 +1113,11 @@ export default function SettingsPanel({ settings, memories, projects, onProjects
                       onBlur={(e) => {
                         const t = e.target.value.trim();
                         if (t && t !== m.text && !memories.some((x) => x.id !== m.id && x.text.trim().toLowerCase() === t.toLowerCase())) onEditMemory(m.id, t);
-                        else e.target.value = m.text;
+                        else {
+                          e.target.value = m.text;
+                          e.target.style.height = "auto";
+                          e.target.style.height = `${e.target.scrollHeight}px`;
+                        }
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
