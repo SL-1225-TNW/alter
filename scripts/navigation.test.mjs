@@ -91,7 +91,7 @@ test("bridge rejects missing local accounts and tool-free modes", () => {
   assert.throws(() => bridgeChats({ connections: localConnections.filter(c => c.id !== "cc") }, "review"));
 });
 
-test("a late bridge proposal and review wake each side only once", () => {
+test("late bridge messages wake each side once per sequence within a bounded exchange", () => {
   const { bridgePair, bridgeFollowUp, startBridgeRound } = load("agentBridge", { require: () => bridgeStore });
   const settings = { connections: localConnections, mode: "ask" };
   const chats = bridgeChats(settings, "Review the change").map(c => ({ ...c, queue: undefined }));
@@ -104,13 +104,26 @@ test("a late bridge proposal and review wake each side only once", () => {
   assert.equal(review.targetConvId, chats[1].id);
   assert.equal(review.hidden, true);
   assert.match(review.text, /after 2 /);
-  round.resumed.add(review.targetConvId);
+  round.resumed.set(review.targetConvId, review.seq);
+  round.remaining--;
   assert.equal(bridgeFollowUp(pair, round, [3, null]), undefined);
   const lead = bridgeFollowUp(pair, round, [3, 4]);
   assert.equal(lead.targetConvId, chats[0].id);
   assert.match(lead.text, /after 3 /);
-  round.resumed.add(lead.targetConvId);
-  assert.equal(bridgeFollowUp(pair, round, [5, 6]), undefined);
+  round.resumed.set(lead.targetConvId, lead.seq);
+  round.remaining--;
+  assert.equal(bridgeFollowUp(pair, round, [3, 4]), undefined);
+  const secondReview = bridgeFollowUp(pair, round, [5, 6]);
+  assert.equal(secondReview.targetConvId, chats[1].id);
+  assert.match(secondReview.text, /after 4 /);
+  round.resumed.set(secondReview.targetConvId, secondReview.seq);
+  round.remaining--;
+  const secondLead = bridgeFollowUp(pair, round, [5, 6]);
+  assert.equal(secondLead.targetConvId, chats[0].id);
+  assert.match(secondLead.text, /after 5 /);
+  round.resumed.set(secondLead.targetConvId, secondLead.seq);
+  round.remaining--;
+  assert.equal(bridgeFollowUp(pair, round, [7, 8]), undefined);
   const queued = startBridgeRound(round, 20);
   assert.equal(queued.since, 20);
   assert.equal(bridgeFollowUp(pair, queued, [null, 6]).targetConvId, chats[0].id);

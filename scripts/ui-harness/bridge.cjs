@@ -24,14 +24,20 @@ const assert = require("node:assert/strict");
     ];
     const claude = result => [[150, JSON.stringify({ type: "result", result })]];
     const replay = {
-      static: { bridge_connector: { command: "node", script: "sample.mjs" }, bridge_unread: [1, 1] },
-      claude_code: [claude("Waiting for proposal."), claude("Review delivered.")],
-      codex_chat: [codex("Waiting for review."), codex("Addressed review.")],
+      static: { bridge_connector: { command: "node", script: "sample.mjs" } },
+      claude_code: [claude("Waiting for proposal."), claude("Review delivered."), claude("Follow-up review delivered.")],
+      codex_chat: [codex("Waiting for review."), codex("Addressed review."), codex("Addressed follow-up."), codex("Checked unread messages.")],
     };
     await page.route("**/@harness/boot.js", async route => {
       const response = await route.fetch();
       const body = (await response.text()).replace("const CHATS =", `
         window.__HARNESS_REPLAY__ = ${JSON.stringify(replay)};
+        Object.defineProperty(window.__HARNESS_REPLAY__.static, "bridge_unread", {
+          get() {
+            const turns = window.__HARNESS_LOG__.filter(cmd => cmd === "codex_chat" || cmd === "claude_code").length;
+            return turns < 4 ? [1, 1] : turns < 7 ? [2, 2] : [null, null];
+          },
+        });
         const settings = JSON.parse(localStorage.getItem("alter.settings"));
         settings.connections.push({ id: "cx", baseUrl: "codex://local", model: "codex", name: "Codex", apiKey: "" });
         localStorage.setItem("alter.settings", JSON.stringify(settings));
@@ -43,14 +49,18 @@ const assert = require("node:assert/strict");
     const box = page.getByLabel("Message Alter", { exact: true });
     await box.fill("/bridge Review the sample change");
     await box.press("Enter");
-    await page.getByText("Addressed review.", { exact: true }).first().waitFor();
+    await page.getByText("Addressed follow-up.", { exact: true }).first().waitFor();
     await page.waitForTimeout(800);
     const log = await page.evaluate(() => window.__HARNESS_LOG__);
     assert.deepEqual(log.filter(x => ["codex_chat", "claude_code"].includes(x)).sort(),
-      ["claude_code", "claude_code", "codex_chat", "codex_chat"]);
+      ["claude_code", "claude_code", "claude_code", "codex_chat", "codex_chat", "codex_chat"]);
     assert.equal(await page.getByText(/Use alter-bridge bridge_read/).count(), 0);
+    const retry = page.getByRole("button", { name: "Check bridge", exact: true });
+    await retry.click();
+    await page.getByText("Checked unread messages.", { exact: true }).first().waitFor();
+    await retry.waitFor({ state: "hidden" });
     assert.deepEqual(errors, []);
-    console.log("Passed delayed review, one follow-up per participant and hidden routing instructions.");
+    console.log("Passed two late reviews, no repeated wake for the same message and hidden routing instructions.");
   } finally {
     await browser?.close();
     await server.close();

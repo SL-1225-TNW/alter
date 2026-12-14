@@ -57,6 +57,7 @@ const MessageTime = memo(function MessageTime({ at }: { at?: number }) {
 });
 
 const assistantMessage = (content: string, createdAt = Date.now()): Message => ({ role: "assistant", content, createdAt });
+const unreadBridgeNotice = "A bridge message is still unread.";
 
 type StepNote = { m: Message; i: number; after: number };
 
@@ -2040,7 +2041,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       const members = conversations.filter(c => c.bridge?.room === room);
       if (members.some(c => streamingIds.includes(c.id) || abortsRef.current[c.id])) continue;
       const pair = bridgePair(members, settings, room);
-      if (!pair || round.resumed.size >= 2) {
+      if (!pair) {
         bridgeRounds.current.delete(room);
         continue;
       }
@@ -2050,10 +2051,15 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         const next = current && bridgeFollowUp(current, round, unread);
         if (!next) {
           bridgeRounds.current.delete(room);
+          if (current && unread.some(Boolean)) {
+            if (unread[0]) setConvInfo(current.reviewer.id, unreadBridgeNotice);
+            if (unread[1]) setConvInfo(current.lead.id, unreadBridgeNotice);
+          }
           return;
         }
         if (members.some(c => abortsRef.current[c.id])) return;
-        round.resumed.add(next.targetConvId);
+        round.resumed.set(next.targetConvId, next.seq);
+        round.remaining--;
         void sendRef.current(next);
       }).catch(() => {
         if (!cancelled) {
@@ -3480,6 +3486,13 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             {((activeId && convInfos[activeId]) || info) && (
               <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-[var(--bd)] bg-[var(--panel)] pl-3 pr-1.5 py-1.5 text-[0.8125rem] text-[var(--txt-dim)]">
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{(activeId && convInfos[activeId]) || info}</span>
+                {active?.bridge && !activeStreaming && convInfos[active.id] === unreadBridgeNotice && bridgePair(conversations, settings, active.bridge.room) && (
+                  <button className="font-medium text-[var(--txt)] hover:underline" onClick={() => void send({
+                    targetConvId: active.id,
+                    text: "Check the bridge for unread messages in the assigned room. Only address new feedback within the approved task. Do not repeat previous work or send acknowledgments.",
+                    display: "Check the bridge for unread messages.",
+                  })}>Check bridge</button>
+                )}
                 {activeId && !activeStreaming && convInfos[activeId]?.startsWith("Paused ") && (
                   <button className="font-medium text-[var(--txt)] hover:underline" onClick={() => void send({ text: "Continue from the latest results without repeating completed work." })}>Resume</button>
                 )}
