@@ -39,8 +39,11 @@ function check(provider, name, lines, expected, { painted, offline, cancelled, u
       assert.equal(cmd, { http: "stream_chat", codex: "codex_chat", claude: "claude_code" }[provider]);
       if (provider === "http") assert.equal("tools" in JSON.parse(body), useTools && mode !== "chat" && mode !== "plan");
       if (provider !== "http" && mode) {
-        assert.equal(Boolean(mcp?.browser), mode !== "chat");
-        assert.equal(identity.includes("real Chrome window"), mode !== "chat");
+        const browser = mode !== "chat" && !(provider === "codex" && mode === "plan");
+        assert.equal(Boolean(mcp?.browser), browser);
+        assert.equal(identity.includes("real Chrome window"), browser);
+        if (mode === "chat") assert.match(identity, /conversation only/);
+        if (provider === "codex" && mode === "plan") assert.match(identity, /Return a plan/);
       }
       const deliver = () => {
         for (const line of lines) onChunk.onmessage(typeof line === "string" ? line : JSON.stringify(line));
@@ -90,7 +93,7 @@ function check(provider, name, lines, expected, { painted, offline, cancelled, u
 }
 
 for (const mode of ["chat", "bypassPermissions"]) check("claude", "browser access in " + mode, [claude, result], "Hello", { mode });
-for (const mode of ["chat", "auto"]) check("codex", "browser access in " + mode, [codex, turn("completed")], "Hello", { mode });
+for (const mode of ["chat", "plan", "auto"]) check("codex", "browser access in " + mode, [codex, turn("completed")], "Hello", { mode });
 const partial = { painted: "Hello" };
 check("http", "premature EOF", [delta], /closed the stream/, partial);
 check("http", "in-band error after text", [delta, { error: { message: "rate limit" } }, done], /rate limit/, partial);

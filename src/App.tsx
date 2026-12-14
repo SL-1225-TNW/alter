@@ -3654,7 +3654,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                   options={[
                     { value: "auto", label: "Auto" },
                     { value: "ask", label: "Ask first" },
-                    { value: "plan", label: "Plan" },
+                    ...(settings.mode === "plan" ? [{ value: "plan", label: "Plan" }] : []),
                     { value: "chat", label: "Chat only" },
                   ]}
                   title="How Alter uses tools / permissions"

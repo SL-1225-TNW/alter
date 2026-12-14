@@ -39,6 +39,8 @@ The composer has a mode menu. It is a global setting and applies to the next tur
 | Plan | No actions | `--permission-mode plan` | read only |
 | Chat only | No tools | No tools | read only |
 
+The composer offers Auto, Ask first and Chat only. Choose Plan from the command palette or type `/plan` for a planning session. Plan stays visible while selected. Codex uses a read-only sandbox for both modes. Plan asks it to inspect relevant files and suggest steps. Chat only asks it to answer from the conversation. Both omit Alter’s browser and connector servers for Codex.
+
 Slash commands `/auto`, `/ask`, `/plan`, `/chat` switch the mode.
 
 ## Permission and question cards
