@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { action, cancelAction, field as input, SettingsBack, SettingsHeading } from "./SettingsRow";
-import { Skill, newId } from "../lib/store";
+import { Skill, newId, slugify } from "../lib/store";
 import { confirmDialog } from "../lib/confirm";
 import { useEscapeHold } from "../lib/escape";
 
@@ -63,11 +63,11 @@ export default function SkillsPage({ active, skills, onChange, onBack, embedded 
   const [scanning, setScanning] = useState(false);
   if (!active) return null;
 
-  const has = (n: string) => skills.some((s) => s.name.toLowerCase() === n.toLowerCase());
+  const has = (n: string) => skills.some((s) => slugify(s.name) === slugify(n));
   const add = (list: Found[]) => {
-    const names = new Set(skills.map((s) => s.name.trim().toLowerCase()));
+    const names = new Set(skills.map((s) => slugify(s.name)));
     const fresh = list.filter((f) => {
-      const key = f.name.trim().toLowerCase();
+      const key = slugify(f.name);
       if (!key || !f.instructions || names.has(key)) return false;
       names.add(key);
       return true;
@@ -88,7 +88,7 @@ export default function SkillsPage({ active, skills, onChange, onBack, embedded 
         try {
           const raw = await invoke<string>("read_file", { path: await join(dir, folder, "SKILL.md") });
           const skill = parseSkillFile(raw, folder);
-          const taken = out.some((f) => f.name.toLowerCase() === skill.name.toLowerCase());
+          const taken = out.some((f) => slugify(f.name) === slugify(skill.name));
           out.push(taken ? { ...skill, name: `${skill.name} (${folder})` } : skill);
         } catch {}
       }
@@ -130,7 +130,7 @@ export default function SkillsPage({ active, skills, onChange, onBack, embedded 
     setInstructions(s.instructions);
   };
 
-  const duplicate = skills.some((s) => s.id !== editing && s.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const duplicate = skills.some((s) => s.id !== editing && slugify(s.name) === slugify(name));
   const save = () => {
     if (duplicate || !name.trim() || !instructions.trim()) return;
     const id = editing && editing !== "new" ? editing : newId();
@@ -201,7 +201,7 @@ export default function SkillsPage({ active, skills, onChange, onBack, embedded 
       <div>
         <label htmlFor="skill-name" className="text-[0.8125rem] text-[var(--txt-dim)]">Name</label>
         <input id="skill-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Commit messages" className={`${input} mt-1`} />
-        {duplicate && <p role="alert" className="mt-1 text-xs text-red-400">A skill with this name already exists. Choose a different name.</p>}
+        {duplicate && <p role="alert" className="mt-1 text-xs text-red-400">Another skill already uses /{slugify(name)}. Choose a different name.</p>}
       </div>
       <div>
         <label htmlFor="skill-description" className="text-[0.8125rem] text-[var(--txt-dim)]">

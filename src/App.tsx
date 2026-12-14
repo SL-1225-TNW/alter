@@ -178,12 +178,6 @@ const topUpUrl = (baseUrl: string) =>
           ? "https://platform.openai.com/settings/organization/billing"
           : "";
 
-const slugify = (s: string) =>
-  s
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 import { describeToolCall, executeTool, pickFolder, setSharedBrowser } from "./lib/tools";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -214,6 +208,7 @@ import {
   limitResetAt,
   PlanItem,
   PROVIDER_PRESETS,
+  slugify,
 } from "./lib/store";
 
 interface Peer {

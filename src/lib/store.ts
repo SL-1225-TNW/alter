@@ -480,3 +480,10 @@ const FRAPPE_SKILLS: Omit<Skill, "id">[] = [
 ];
 
 export const IS_MAC = navigator.userAgent.includes("Mac");
+
+export const slugify = (s: string) =>
+  s
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
