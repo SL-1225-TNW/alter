@@ -58,7 +58,8 @@ async function loadConnections() {
     const eligible = needsAgent ? conns.filter((c) => c.isAgent || c.isClaudeCode) : conns;
     const saved = eligible.some((c) => c.id === models[a]) ? models[a] : null;
     const fallback = needsAgent && claude && (models[a] || a === "support") ? claude.id : null;
-    const preferred = saved || fallback || (eligible.length === 1 ? eligible[0].id : null);
+    const unset = Object.hasOwn(models, a) && models[a] === "";
+    const preferred = unset ? "" : saved || fallback || (eligible.length === 1 ? eligible[0].id : null);
     setChoices(sel, [
       { value: "", label: "Not set" },
       ...eligible.map(c => ({ value: c.id, label: c.name })),
