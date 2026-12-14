@@ -4,6 +4,8 @@ A connection is where Alter sends a chat. Settings, Connections lists them. The 
 
 On first launch, Alter opens **Connections**. Choose a provider or **Custom**, enter the required details, then select **Add connection**. The first connection becomes the default. Choose **Go to chat** to send your first message. If you closed setup early, **Connect a model** brings you back here.
 
+Change a connection’s name under **Settings → Connections** and select **Save**. The name stays after you restart Alter. The connection picker and command palette show your label alongside the local provider.
+
 There are three kinds.
 
 ## 1. OpenAI compatible endpoint

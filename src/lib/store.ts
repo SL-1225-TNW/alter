@@ -122,6 +122,17 @@ export interface Connection {
   model: string;
 }
 
+function localProviderName(c: Connection) {
+  if (isCodexUrl(c.baseUrl)) return "Codex";
+  return c.apiKey ? "Claude Code (API)" : "Claude Code";
+}
+
+export function connectionLabel(c: Connection) {
+  if (!isLocalAgentUrl(c.baseUrl)) return c.name;
+  const provider = localProviderName(c);
+  return c.name && c.name !== provider ? `${c.name} · ${provider}` : provider;
+}
+
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface Settings {
@@ -378,15 +389,11 @@ export const storage = {
     if (!s.activeConnectionId || !s.connections.some((c) => c.id === s.activeConnectionId)) {
       s.activeConnectionId = s.connections[0].id;
     }
-    // Heal stale labels: a Claude Code connection has one fixed identity, so its
-    // name can never legitimately read like some other provider/model.
-    s.connections = s.connections.map((c) =>
-      isClaudeCodeUrl(c.baseUrl) && c.name !== (c.apiKey ? "Claude Code (API)" : "Claude Code") && !(c.name === "Claude Code (API)" && !c.apiKey)
-        ? { ...c, name: c.apiKey ? "Claude Code (API)" : "Claude Code", model: c.model || "claude-code" }
-        : isCodexUrl(c.baseUrl) && c.name !== "Codex"
-          ? { ...c, name: "Codex", model: c.model || "codex" }
-          : c
-    );
+    s.connections = s.connections.map((c) => {
+      if (!isLocalAgentUrl(c.baseUrl)) return c;
+      const provider = localProviderName(c);
+      return { ...c, name: c.name?.trim() || provider, model: c.model || (isCodexUrl(c.baseUrl) ? "codex" : "claude-code") };
+    });
     return s;
   },
   saveSettings: (s: Settings) => save("alter.settings", s),

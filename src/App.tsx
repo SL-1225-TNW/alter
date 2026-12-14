@@ -192,6 +192,7 @@ import { extractPdfText } from "./lib/pdf";
 import { confirmDialog } from "./lib/confirm";
 import {
   Attachment,
+  connectionLabel,
   Conversation,
   MemoryItem,
   Message,
@@ -942,8 +943,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const connLabel = (s: Settings) => {
     const list = s.connections ?? settings.connections ?? [];
     const c = list.find((x) => x.id === s.activeConnectionId);
-    if (c && isClaudeCodeUrl(c.baseUrl)) return c.apiKey ? "Claude Code (API)" : "Claude Code";
-    if (c && isCodexUrl(c.baseUrl)) return "Codex";
+    if (c && isLocalAgentUrl(c.baseUrl)) return connectionLabel(c);
     const model = s.model.includes("/") ? s.model.split("/").pop() : s.model;
     return c && c.name !== "Default" && c.name !== s.model && !c.name.endsWith(`/${model}`) ? `${c.name} · ${model}` : model || "model";
   };
@@ -2739,7 +2739,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     })),
     ...connections.map((c) => ({
       id: `conn-${c.id}`,
-      label: isClaudeCodeUrl(c.baseUrl) ? "Claude Code" : isCodexUrl(c.baseUrl) ? "Codex" : c.name,
+      label: connectionLabel(c),
       hint: c.id === settings.activeConnectionId ? "current" : undefined,
       section: "Connections",
       run: () => switchConnection(c.id),
@@ -3718,11 +3718,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                   value={missingConnection ? "" : settings.activeConnectionId ?? ""}
                   onChange={switchConnection}
                   title={missingConnection ? "This chat’s connection was removed. Choose another." : "Connection"}
-                  options={[...(missingConnection ? [{ value: "", label: "Choose connection" }] : []), ...connections.map((c) => {
-                    const label = isClaudeCodeUrl(c.baseUrl) ? c.apiKey ? "Claude Code · API" : "Claude Code"
-                      : isCodexUrl(c.baseUrl) ? "Codex" : c.name;
-                    return { value: c.id, label };
-                  })]}
+                  options={[...(missingConnection ? [{ value: "", label: "Choose connection" }] : []), ...connections.map((c) => ({
+                    value: c.id, label: connectionLabel(c),
+                  }))]}
                 />
                 </div>
                 {!missingConnection && <>
