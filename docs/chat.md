@@ -61,7 +61,7 @@ Select text in an answer to start a side chat. The reply preview fits on one lin
 ## Interrupt and queue
 
 - **Enter** or **Queue** during a turn saves the follow-up and its attachments with the chat. The current task keeps running. The queued message goes next, including after a reload. If its connection was removed, choose a replacement in that chat before delivery.
-- **Send now** interrupts the current task and delivers the first queued message. Remove a queued message with ×.
+- **Send now** interrupts the current task and delivers the first queued message. After an interruption, Alter resumes the same Claude session in a fresh process so late events from stopped agents cannot finish the new message. Remove a queued message with ×.
 - **Stop** or **Esc** in the composer stops the turn, dismisses pending questions and clears that chat's queue.
 
 ## Long jobs

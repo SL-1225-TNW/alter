@@ -1082,5 +1082,8 @@ export async function claudeCodeChat(
     smoother.finish();
   }
   if (failure && !signal.aborted && !interrupted) throw new Error(failure);
-  return { content: streamed || result, sessionId: sid, costUsd, tokens, interrupted };
+  if (!interrupted && !signal.aborted && !streamed.trim() && !result.trim()) {
+    throw new Error("Claude Code ended without an answer. Check the last steps before trying again.");
+  }
+  return { content: streamed.trim() ? streamed : result, sessionId: sid, costUsd, tokens, interrupted };
 }

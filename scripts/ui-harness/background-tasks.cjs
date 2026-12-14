@@ -24,7 +24,20 @@ const turn = [
     for (const name of ["chats.json", "storage.json"]) {
       fs.copyFileSync(path.join(__dirname, "sample", name), path.join(dir, name));
     }
-    fs.writeFileSync(path.join(dir, "replay.json"), JSON.stringify({ claude_code: [turn, turn] }));
+    const chatsPath = path.join(dir, "chats.json");
+    const chats = JSON.parse(fs.readFileSync(chatsPath, "utf8"));
+    chats.push({
+      id: "stopped", title: "Interrupted follow-up", createdAt: Date.now() - 86400000,
+      connectionId: "conn-cc", model: "claude-code",
+      messages: [
+        { role: "user", content: "Is the change ready?" },
+        { role: "tool", content: "▸ Agent stopped: agent" },
+        { role: "tool", content: "▸ Agent stopped: agent" },
+      ],
+    });
+    fs.writeFileSync(chatsPath, JSON.stringify(chats));
+    const recovered = [[1, JSON.stringify({ type: "result", result: "The change is ready." })]];
+    fs.writeFileSync(path.join(dir, "replay.json"), JSON.stringify({ claude_code: [recovered, turn, turn] }));
     process.env.ALTER_HARNESS_DIR = dir;
     const { createServer } = await import("vite");
     server = await createServer({
@@ -43,6 +56,11 @@ const turn = [
     const button = name => page.getByRole("button", { name, exact: true });
     const tasks = button("Background tasks");
     const pane = page.getByRole("complementary", { name: "Background tasks" });
+    await chat("Interrupted follow-up");
+    await button("Resume").click();
+    await page.getByText("The change is ready.", { exact: true }).waitFor();
+    assert.equal(await button("Resume").count(), 0);
+    assert.equal(await page.getByText("Is the change ready?", { exact: true }).count(), 1);
     await chat("Weekly report draft");
     const box = page.getByLabel("Message Alter", { exact: true });
     await box.fill("Review keyboard navigation and run the tests.");

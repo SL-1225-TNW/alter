@@ -140,6 +140,11 @@ check("claude", "failed result", [claude, { ...result, is_error: true, result: "
 check("claude", "error list", [{ type: "result", subtype: "error_during_execution", errors: ["limit reached"] }], /limit reached/);
 check("claude", "interrupted turn", [claude, { type: "alter_interrupted" }, { ...result, is_error: true }], "", partial);
 
+const stoppedAgents = ["a", "b"].map(task_id => ({ type: "system", subtype: "task_notification", task_id, status: "stopped" }));
+check("claude", "stopped agents alone cannot complete a follow-up", [...stoppedAgents, { type: "result", result: "" }], /without an answer/);
+check("claude", "preserves the follow-up answer after agent shutdown", [...stoppedAgents, result], "Hello");
+check("claude", "deliberate interruption needs no answer", [{ type: "alter_interrupted" }, ...stoppedAgents, { type: "result", result: "" }], "");
+
 for (const [provider, first] of Object.entries({ codex, claude })) {
   check(provider, "premature EOF", [first], /stopped before finishing/, partial);
   check(provider, "transport error", [first], /offline/, { ...partial, offline: true });

@@ -1656,6 +1656,10 @@ struct ClaudeTurn {
 }
 
 impl ClaudeTurn {
+    fn can_reuse(&self, interrupted: bool, pending_output: bool) -> bool {
+        self.settled() && !interrupted && !pending_output
+    }
+
     fn settled(&self) -> bool {
         self.result_seen && self.background.is_empty() && self.unnamed == 0 && self.awaiting.is_empty()
     }
@@ -1785,6 +1789,18 @@ mod local_turn_tests {
     }
 
     #[test]
+    fn claude_interrupted_workers_cannot_answer_the_queued_message() {
+        let mut turn = ClaudeTurn::default();
+        for line in [ACTIVE, FIRST, SECOND] {
+            assert!(!turn.event(line));
+        }
+        assert!(turn.event(RESULT));
+        assert!(!turn.can_reuse(true, false));
+        assert!(!turn.can_reuse(false, true));
+        assert!(turn.can_reuse(false, false));
+    }
+
+    #[test]
     fn claude_terminal_error_does_not_wait_for_jobs() {
         let mut turn = ClaudeTurn::default();
         assert!(!turn.event(ACTIVE));
@@ -1853,7 +1869,7 @@ async fn claude_code(
     let reuse = match guard.as_mut() {
         Some(p) => {
             let alive = matches!(p.child.try_wait(), Ok(None));
-            alive && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key
+            alive && p.rx.is_empty() && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key
         }
         None => false,
     };
@@ -2045,6 +2061,12 @@ async fn claude_code(
                 }
                 continue;
             }
+        }
+    }
+    if let Some(p) = guard.as_mut() {
+        if !turn.can_reuse(interrupted_at.is_some(), !p.rx.is_empty()) {
+            let _ = p.child.kill().await;
+            guard.take();
         }
     }
     finish_local_stream(&on_chunk)

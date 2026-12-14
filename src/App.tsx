@@ -68,7 +68,7 @@ function ToolSteps({ lines, live }: { lines: string[]; live: boolean }) {
   );
 }
 
-type RenderItem = { kind: "tools"; lines: string[]; key: string; live: boolean } | { kind: "msg"; m: Message; i: number } | { kind: "stopped"; key: string };
+type RenderItem = { kind: "tools"; lines: string[]; key: string; live: boolean } | { kind: "msg"; m: Message; i: number } | { kind: "stopped"; key: string; index: number };
 
 const plainReply = (m: Message) => m.role === "assistant" && !m.peer && !m.handoff && !m.summary && !m.needsClaudeCode && !m.sentTo;
 
@@ -79,7 +79,7 @@ function groupMessages(messages: Message[], streaming = false): RenderItem[] {
   let waiting: number | null = null;
   let worked = false;
   const closeTurn = () => {
-    if (waiting !== null && worked) items.push({ kind: "stopped", key: `s${waiting}` });
+    if (waiting !== null && worked && !messages[waiting].failed) items.push({ kind: "stopped", key: `s${waiting}`, index: waiting });
     waiting = null;
     worked = false;
   };
@@ -2967,7 +2967,12 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 item.kind === "tools" ? (
                   <ToolSteps key={item.key} lines={item.lines} live={item.live} />
                 ) : item.kind === "stopped" ? (
-                  <p key={item.key} className="text-[0.8125rem] text-[var(--txt-faint)]">No reply</p>
+                  <p key={item.key} className="flex items-center gap-2 text-[0.8125rem] text-[var(--txt-dim)]">
+                    Stopped before an answer arrived.
+                    {!activeStreaming && item === renderItems[renderItems.length - 1] && (
+                      <button type="button" className="underline hover:text-[var(--txt)]" onClick={() => retryFailed(item.index)}>Resume</button>
+                    )}
+                  </p>
                 ) : ((m, i) =>
                   m.handoff ? (
                   <div key={i} className={`flex justify-center ${fadeIn(i)}`}>
