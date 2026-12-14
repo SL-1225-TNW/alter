@@ -3689,7 +3689,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                       setPeerIdx((i) => (e.key === "ArrowDown" ? i + 1 : i - 1 + n) % n);
                       return;
                     }
-                    if ((e.key === "Enter" || e.key === "Tab") && peerMatches.length) {
+                    if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && peerMatches.length) {
                       e.preventDefault();
                       bindPeer(peerMatches[peerIdx % peerMatches.length]);
                       return;
@@ -3700,7 +3700,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                       return;
                     }
                   }
-                  if (nextHint && (e.key === "Tab" || e.key === "ArrowRight")) {
+                  if (nextHint && ((e.key === "Tab" && !e.shiftKey) || e.key === "ArrowRight")) {
                     e.preventDefault();
                     setInput(nextHint);
                     return;
@@ -3716,7 +3716,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                       setSlashIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
                       return;
                     }
-                    if (e.key === "Enter" || e.key === "Tab") {
+                    if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) {
                       e.preventDefault();
                       runSlash(slashMatches[slashIdx % slashMatches.length]);
                       return;
