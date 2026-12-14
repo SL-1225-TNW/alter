@@ -370,6 +370,19 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const [memorySuggestions, setMemorySuggestions] = useState<Record<string, string[]>>({});
   const [pr, setPr] = useState<{ number: number; title: string; url: string } | null>(null);
   const [folder, setFolder] = useState<string | null>(() => localStorage.getItem("alter.folder"));
+  const projectFolder = projects.find((p) => p.id === activeProjectId)?.folder || null;
+  const lastProjectFolder = useRef(projectFolder);
+  useEffect(() => {
+    const old = lastProjectFolder.current;
+    lastProjectFolder.current = projectFolder;
+    if (old === projectFolder) return;
+    setFolder((f) => {
+      if (f !== old) return f;
+      if (projectFolder) localStorage.setItem("alter.folder", projectFolder);
+      else localStorage.removeItem("alter.folder");
+      return projectFolder;
+    });
+  }, [projectFolder]);
   const [fileReads, setFileReads] = useState<Record<string, number>>({});
   const readingFiles = fileReads[activeId ?? "new"] ?? 0;
   const [attachments, setAttachments] = useState<Attachment[]>([]);
