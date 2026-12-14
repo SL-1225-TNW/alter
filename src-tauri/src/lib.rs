@@ -38,6 +38,16 @@ pub fn own_group(mut cmd: std::process::Command) -> std::process::Command {
     cmd
 }
 
+async fn stop_group(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(unix)]
+        unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+        #[cfg(windows)]
+        let _ = tokio::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status().await;
+    }
+    let _ = child.kill().await;
+}
+
 pub fn data_dir() -> std::path::PathBuf {
     let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
     #[cfg(target_os = "macos")]
@@ -233,6 +243,13 @@ struct ClaudeProc {
     stdin: tokio::process::ChildStdin,
     rx: tokio::sync::mpsc::UnboundedReceiver<String>,
 }
+
+async fn close_claude(slot: &mut Option<ClaudeProc>) {
+    if let Some(mut p) = slot.take() {
+        stop_group(&mut p.child).await;
+    }
+}
+
 type ClaudeSlot = std::sync::Arc<tokio::sync::Mutex<Option<ClaudeProc>>>;
 #[derive(Default)]
 pub struct ClaudeState {
@@ -367,9 +384,7 @@ impl ClaudeState {
         idle.sort_by_key(|(t, _)| *t);
         for (_, slot) in idle.into_iter().take(live - MAX_WARM_PROCS) {
             if let Ok(mut g) = slot.try_lock() {
-                if let Some(mut p) = g.take() {
-                    let _ = p.child.kill().await;
-                }
+                close_claude(&mut g).await;
             }
         }
     }
@@ -377,9 +392,8 @@ impl ClaudeState {
     async fn close(&self, conv_id: &str) {
         let slot = { self.slots.lock().await.remove(conv_id) };
         if let Some(slot) = slot {
-            if let Some(mut p) = slot.lock().await.take() {
-                let _ = p.child.kill().await;
-            }
+            let mut guard = slot.lock().await;
+            close_claude(&mut guard).await;
         }
     }
 }
@@ -1675,7 +1689,7 @@ async fn codex_chat(
     }
     .await;
 
-    let _ = child.kill().await;
+    stop_group(&mut child).await;
     drop(temp_images);
     match outcome {
         Ok(false) => {
@@ -1727,7 +1741,7 @@ async fn codex_models() -> Result<Vec<serde_json::Value>, String> {
     })
     .await
     .unwrap_or_else(|_| Err("Codex model list timed out.".to_string()));
-    let _ = child.kill().await;
+    stop_group(&mut child).await;
     outcome
 }
 
@@ -2081,9 +2095,7 @@ async fn claude_code(
     };
 
     if !reuse {
-        if let Some(mut old) = guard.take() {
-            let _ = old.child.kill().await;
-        }
+        close_claude(&mut guard).await;
         procs.evict_idle(&conv_id).await;
         let mut cmd = Command::from(own_group(agent_cmd(crate::local_cli::claude_bin())));
         cmd.arg("-p")
@@ -2185,7 +2197,7 @@ async fn claude_code(
         .to_string();
         msg.push('\n');
         if p.stdin.write_all(msg.as_bytes()).await.is_err() || p.stdin.flush().await.is_err() {
-            let _ = guard.take();
+            close_claude(&mut guard).await;
             return Err("Claude Code process closed — try again.".to_string());
         }
     }
@@ -2198,9 +2210,7 @@ async fn claude_code(
     let mut inbox = procs.inbox(&conv_id, run_id);
     loop {
         if cancel.is_cancelled(&conv_id) {
-            if let Some(mut old) = guard.take() {
-                let _ = old.child.kill().await;
-            }
+            close_claude(&mut guard).await;
             break;
         }
         if interrupted_at.is_none() && procs.take_interrupt(&conv_id) {
@@ -2222,20 +2232,18 @@ async fn claude_code(
         // If the CLI doesn't honour the interrupt in time, fall back to killing it;
         // the session is still resumable on the next turn.
         if interrupted_at.is_some_and(|t| t.elapsed().as_secs() >= INTERRUPT_GRACE_SECS) {
-            if let Some(mut old) = guard.take() {
-                let _ = old.child.kill().await;
-            }
+            close_claude(&mut guard).await;
             break;
         }
         let p = guard.as_mut().unwrap();
         if turn.pending.as_ref().and_then(|pending| pending.result_at).is_some_and(|at| at.elapsed().as_secs() >= 20) {
-            guard.take();
+            close_claude(&mut guard).await;
             return Err(CLAUDE_UNCONFIRMED.to_string());
         }
         if let Ok(message) = inbox.rx.try_recv() {
             if interrupted_at.is_none() {
                 if let Err(error) = turn.send_follow_up(message, &mut p.stdin).await {
-                    guard.take();
+                    close_claude(&mut guard).await;
                     return Err(error);
                 }
             }
@@ -2243,7 +2251,7 @@ async fn claude_code(
         for mut reply in replies.take(&conv_id) {
             reply.push('\n');
             if p.stdin.write_all(reply.as_bytes()).await.is_err() || p.stdin.flush().await.is_err() {
-                let _ = guard.take();
+                close_claude(&mut guard).await;
                 return Err("Claude Code closed before receiving your answer. Please retry.".into());
             }
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&reply) {
@@ -2270,7 +2278,7 @@ async fn claude_code(
                 }
             }
             Ok(None) => {
-                let _ = guard.take();
+                close_claude(&mut guard).await;
                 return Err(
                     "Claude Code stopped unexpectedly — check `claude` in a terminal (login / usage limits)."
                         .to_string(),
@@ -2278,7 +2286,7 @@ async fn claude_code(
             }
             Err(_) => {
                 if last_output.elapsed().as_secs() >= 2 && matches!(p.child.try_wait(), Ok(Some(_))) && p.rx.is_empty() {
-                    guard.take();
+                    close_claude(&mut guard).await;
                     return Err("Claude Code exited before finishing. Check the saved steps before resuming.".into());
                 }
                 if !turn.awaiting.is_empty() {
@@ -2295,8 +2303,7 @@ async fn claude_code(
     }
     if let Some(p) = guard.as_mut() {
         if !turn.can_reuse(interrupted_at.is_some(), !p.rx.is_empty()) {
-            let _ = p.child.kill().await;
-            guard.take();
+            close_claude(&mut guard).await;
         }
     }
     finish_local_stream(&on_chunk)
@@ -2865,13 +2872,7 @@ async fn collect_command(
                 }
                 let stop = cancelled();
                 if stop || started.elapsed() >= limit {
-                    if let Some(pid) = child.id() {
-                        #[cfg(unix)]
-                        unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
-                        #[cfg(windows)]
-                        let _ = tokio::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status().await;
-                    }
-                    let _ = child.kill().await;
+                    stop_group(&mut child).await;
                     head = if stop { "stopped by user".into() } else { format!("timed out after {} seconds", limit.as_secs()) };
                     break;
                 }
@@ -2941,6 +2942,35 @@ mod command_tests {
         let mut cmd = own_group(std::process::Command::new("/bin/sh"));
         cmd.args(["-c", script]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap()
+    }
+
+    #[tokio::test]
+    async fn closing_a_chat_stops_helpers_holding_its_output_open() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut cmd = own_group(std::process::Command::new("/bin/sh"));
+        cmd.args(["-c", "sleep 5 & echo ready; wait"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped());
+        let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("ready"));
+        let state = ClaudeState::default();
+        let slot = state.slot("helper").await;
+        *slot.lock().await = Some(ClaudeProc {
+            stdin: child.stdin.take().unwrap(),
+            child,
+            rx: tokio::sync::mpsc::unbounded_channel().1,
+            last_used: std::time::Instant::now(),
+            model: String::new(),
+            cwd: String::new(),
+            effort: String::new(),
+            perm: String::new(),
+            mcp: String::new(),
+            api_key: String::new(),
+        });
+        state.close("helper").await;
+        let eof = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await;
+        assert!(eof.unwrap().unwrap().is_none());
     }
 
     #[tokio::test]

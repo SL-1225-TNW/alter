@@ -175,6 +175,7 @@ Each of these comes from a bug that already happened.
 
 **Processes**
 - Every long lived process goes through `own_group(...)` and `children::track(pid)`. Without it, quitting Alter leaves it running (a hidden browser kept running for days and blocked a Brave update).
+- Use `stop_group` to shut down an Alter-owned CLI and the helpers in its process group. A helper can keep a chat's output pipe open after its parent exits. Keep warm Claude sessions alive between turns and use `close_claude` when discarding a session.
 - Anything started on demand must also stop on its own when idle (see `agent_browser::start_reaper`).
 - Don't start agents with the user's own browser. The agent browser is Playwright's Chromium.
 
