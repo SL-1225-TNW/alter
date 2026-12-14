@@ -6,6 +6,8 @@ The model name opens connection, model, reasoning and context details. Open it w
 
 Switching between Codex and Claude Code in one chat keeps each provider's own session. On your next send, Alter includes an excerpt of the dialogue that provider missed, with recent tool results (up to 60,000 characters). A new session or an older chat without a saved reply marker starts with the available chat history. The excerpt excludes hidden prompts, private peer messages and attachment data. When you switch connections in a chat with files, choose **Attach again** to select the files the new provider needs. Dismiss the reminder to continue without them.
 
+Each project keeps its own new chat draft while Alter is open. Switch back to restore your text and files. If projects share a name, the project menu and **Move to project** show the folder too. Editing a project's folder updates a new chat started from its **+** button. Existing chats keep their own working folders.
+
 ## Text size and navigation
 
 In a confirmation dialog, Tab and Shift+Tab switch between the two buttons. Enter activates the focused button and Escape cancels.

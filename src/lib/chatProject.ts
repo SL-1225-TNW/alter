@@ -1,5 +1,16 @@
 import type { Conversation, Project } from "./store";
 
+export function projectLabel(project: Project, projects: Project[]) {
+  const twins = projects.filter(p => p.name.trim().toLowerCase() === project.name.trim().toLowerCase());
+  if (twins.length < 2) return project.name;
+  const base = (folder?: string) => folder?.split(/[\\/]/).filter(Boolean).pop();
+  const sameFolder = twins.filter(p => p.folder === project.folder);
+  const usePath = twins.some(p => p.id !== project.id && base(p.folder) === base(project.folder));
+  const folder = (usePath ? project.folder : base(project.folder)) || "No folder";
+  const index = sameFolder.length > 1 ? ` · ${sameFolder.findIndex(p => p.id === project.id) + 1}` : "";
+  return `${project.name} (${folder}${index})`;
+}
+
 export function sidebarProject(c: Conversation, projects: Project[]) {
   return projects.find((p) => p.id === c.projectId) ?? (c.folder ? projects.find((p) => p.folder === c.folder) : undefined);
 }

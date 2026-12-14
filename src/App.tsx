@@ -1,6 +1,6 @@
 import { activityLabel, stepSummary } from "./lib/activity";
 import { bridgeChats, bridgePair, bridgeFollowUp, startBridgeRound, type BridgeRound } from "./lib/agentBridge";
-import { chatContext, sidebarProject, sidebarShowsFolder } from "./lib/chatProject";
+import { chatContext, projectLabel, sidebarProject, sidebarShowsFolder } from "./lib/chatProject";
 import NavigationRail from "./components/NavigationRail";
 import { sizeShortcut, subscribeSize } from "./lib/textSize";
 import { deliverPeer, lastPeerInput, PeerEvent, peerStatus, receivePeer } from "./lib/peerMessages";
@@ -384,21 +384,23 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const [memorySuggestions, setMemorySuggestions] = useState<Record<string, string[]>>({});
   const [pr, setPr] = useState<{ number: number; title: string; url: string } | null>(null);
   const [folder, setFolder] = useState<string | null>(() => localStorage.getItem("alter.folder"));
-  const projectFolder = projects.find((p) => p.id === activeProjectId)?.folder || null;
-  const lastProjectFolder = useRef(projectFolder);
+  const newProjectId = draftProjectId ?? activeProjectId;
+  const draftKey = activeId ?? `new:${newProjectId ?? ""}`;
+  const projectFolder = projects.find((p) => p.id === newProjectId)?.folder || null;
+  const lastProjectFolder = useRef({ id: newProjectId, folder: projectFolder });
   useEffect(() => {
     const old = lastProjectFolder.current;
-    lastProjectFolder.current = projectFolder;
-    if (old === projectFolder) return;
+    lastProjectFolder.current = { id: newProjectId, folder: projectFolder };
+    if (old.id !== newProjectId || old.folder === projectFolder) return;
     setFolder((f) => {
-      if (f !== old) return f;
+      if (f !== old.folder) return f;
       if (projectFolder) localStorage.setItem("alter.folder", projectFolder);
       else localStorage.removeItem("alter.folder");
       return projectFolder;
     });
-  }, [projectFolder]);
+  }, [newProjectId, projectFolder]);
   const [fileReads, setFileReads] = useState<Record<string, number>>({});
-  const readingFiles = fileReads[activeId ?? "new"] ?? 0;
+  const readingFiles = fileReads[draftKey] ?? 0;
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dropping, setDropping] = useState(false);
   const [browserPane, setBrowserPane] = useState(false);
@@ -849,7 +851,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       else if (view === "settings") document.querySelector<HTMLButtonElement>('[aria-label="Settings"] nav [aria-current="page"]')?.focus();
     }
   }, [showPalette]);
-  const shownChatRef = useRef(activeId);
+  const shownChatRef = useRef(draftKey);
   const settledRef = useRef(active?.messages.length ?? 0);
   const settledFor = useRef(activeId);
   if (settledFor.current !== activeId) {
@@ -858,10 +860,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   }
   const fadeIn = (i: number) => (i >= settledRef.current ? "animate-fade-up" : "");
   useLayoutEffect(() => {
-    const prev = shownChatRef.current ?? "new";
-    const next = activeId ?? "new";
+    const prev = shownChatRef.current;
+    const next = draftKey;
     if (prev === next) return;
-    shownChatRef.current = activeId;
+    shownChatRef.current = draftKey;
     setFinding(false);
     const leaving = sideDrafts.current.has(prev) && conversations.find(c => c.id === prev);
     const draft = liveDraftRef.current;
@@ -869,7 +871,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       sideDrafts.current.delete(prev);
       setConversations(chats => chats.filter(c => c !== leaving));
     } else {
-      if (prev !== "new") recentChats.current = [prev, ...recentChats.current.filter((id) => id !== prev)].slice(0, 50);
+      if (!prev.startsWith("new:")) recentChats.current = [prev, ...recentChats.current.filter((id) => id !== prev)].slice(0, 50);
       draftsRef.current[prev] = draft;
     }
     const saved = draftsRef.current[next];
@@ -883,7 +885,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       el.scrollTop = top ?? el.scrollHeight;
       setFarFromBottom(el.scrollHeight - el.clientHeight - el.scrollTop > 400);
     }
-  }, [activeId]);
+  }, [draftKey]);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
@@ -2192,15 +2194,15 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
 
   const onFiles = async (files: FileList | null) => {
     if (!files) return;
-    const destination = activeId ?? "new";
+    const destination = draftKey;
     const report = (message: string) => {
       if (activeId) setConvError(activeId, message);
-      else if (!activeIdRef.current) setError(message);
+      else if (shownChatRef.current === destination) setError(message);
     };
     setFileReads(counts => ({ ...counts, [destination]: (counts[destination] ?? 0) + 1 }));
     try {
       const next = await readFiles(Array.from(files), report);
-      if ((activeIdRef.current ?? "new") === destination) setAttachments((prev) => [...prev, ...next]);
+      if (shownChatRef.current === destination) setAttachments((prev) => [...prev, ...next]);
       else {
         const draft = draftsRef.current[destination] ?? { input: "", attachments: [], quote: null };
         draftsRef.current[destination] = { ...draft, attachments: [...draft.attachments, ...next] };
@@ -2803,7 +2805,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     { id: "proj-all", label: "Project: All chats", section: "Projects", run: () => selectProject(null) },
     ...projects.map((p) => ({
       id: `proj-${p.id}`,
-      label: `Project: ${p.name}`,
+      label: `Project: ${projectLabel(p, projects)}`,
       hint: activeProjectId === p.id ? "current" : undefined,
       section: "Projects",
       run: () => selectProject(p.id),
@@ -2955,7 +2957,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 <SelectField variant="compact" value={active.projectId ?? ""} title="Project for this chat" className="max-w-[65%]"
                   options={[
                     { value: "", label: "No project" },
-                    ...projects.map(project => ({ value: project.id, label: project.name })),
+                    ...projects.map(project => ({ value: project.id, label: projectLabel(project, projects) })),
                     { value: "__new__", label: "＋ New project…", action: true },
                   ]}
                   onChange={value => {

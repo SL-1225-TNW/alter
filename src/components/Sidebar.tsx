@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Conversation, IS_MAC, Project, Routine, routineLabels } from "../lib/store";
-import { sidebarProject } from "../lib/chatProject";
+import { projectLabel, sidebarProject } from "../lib/chatProject";
 import { confirmDialog } from "../lib/confirm";
 import Logo from "./Logo";
 import SelectField from "./SelectField";
@@ -189,7 +189,7 @@ export default function Sidebar({
     else
       groups.push({
         key,
-        label: project?.name ?? (dir!.replace(/\/+$/, "").split("/").pop() || dir!),
+        label: project ? projectLabel(project, projects) : (dir!.replace(/\/+$/, "").split("/").pop() || dir!),
         items: [c],
         projectId: project?.id ?? null,
         folder: dir ?? "",
@@ -389,13 +389,13 @@ export default function Sidebar({
                   <span className="flex items-center gap-1.5"><span aria-hidden className="rotate-180"><IconChevronRight /></span>Move to project</span>
                 </button>
                 <div className="my-1 border-t border-[var(--bd-soft)]" />
-                {[{ id: null as string | null, name: "No project" }, ...projects].map((p) => (
+                {[{ id: null as string | null, name: "No project" }, ...projects.map(p => ({ id: p.id, name: projectLabel(p, projects) }))].map((p) => (
                   <button
                     key={p.id ?? "none"}
                     onClick={() => { onMoveToProject(c.id, p.id); setMenu(null); }}
                     className={`${menuItem} ${(c.projectId ?? null) === p.id ? "text-[var(--txt)]" : "text-[var(--txt-dim)]"}`}
                   >
-                    <span className="truncate">{p.name}</span>
+                    <span className="truncate" title={p.name}>{p.name}</span>
                     {(c.projectId ?? null) === p.id && <span className="shrink-0 text-[var(--txt-faint)]"><IconCheck /></span>}
                   </button>
                 ))}
@@ -491,12 +491,7 @@ export default function Sidebar({
           <SelectField variant="project" title="Project" value={activeProjectId ?? ""}
             options={[
               { value: "", label: "All chats" },
-              ...projects.map(project => {
-                const twins = projects.filter(p => p.id !== project.id && p.name.trim().toLowerCase() === project.name.trim().toLowerCase());
-                const base = (f?: string) => f?.split(/[\\/]/).filter(Boolean).pop();
-                const folder = twins.some(p => base(p.folder) === base(project.folder)) ? project.folder : base(project.folder);
-                return { value: project.id, label: twins.length && folder ? `${project.name} (${folder})` : project.name };
-              }),
+              ...projects.map(project => ({ value: project.id, label: projectLabel(project, projects) })),
               { value: "__new__", label: "＋ New project…", action: true },
             ]}
             onChange={value => {
