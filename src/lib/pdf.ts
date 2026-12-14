@@ -1,4 +1,4 @@
-export async function extractPdfText(file: File): Promise<string> {
+export async function extractPdfText(file: File): Promise<{ text: string; excerpt?: string }> {
   const pdfjs = await import("pdfjs-dist");
   const workerUrl = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -15,5 +15,5 @@ export async function extractPdfText(file: File): Promise<string> {
       .join(" ");
     parts.push(text);
   }
-  return parts.join("\n\n");
+  return { text: parts.join("\n\n"), excerpt: doc.numPages > maxPages ? `First ${maxPages} pages only` : undefined };
 }

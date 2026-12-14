@@ -1297,7 +1297,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
 
     const textFiles = atts
       .filter((a) => a.kind === "text")
-      .map((a) => `\n\n--- Attached file: ${a.name} ---\n${a.text}`)
+      .map((a) => `\n\n--- Attached file: ${a.name}${a.excerpt ? ` (${a.excerpt})` : ""} ---\n${a.text}`)
       .join("");
     const images = atts.filter((a) => a.kind === "image");
     const apiText = text + textFiles;
@@ -2164,16 +2164,22 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           .then(() => true)
           .catch(() => false);
         next.push({ id, kind: "image", name: f.name, dataUrl, stored });
-      } else if (f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
+      } else {
         try {
-          const text = await extractPdfText(f);
-          next.push({ id: newId(), kind: "text", name: f.name, text: text.slice(0, 200_000) });
+          const pdf = f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
+          const { text, excerpt } = pdf ? await extractPdfText(f) : { text: await f.text(), excerpt: undefined };
+          if (pdf && !text.trim()) {
+            report(`No readable text in ${f.name}. Attach screenshots of the pages instead.`);
+            continue;
+          }
+          const limit = 200_000;
+          next.push({
+            id: newId(), kind: "text", name: f.name, text: text.slice(0, limit),
+            excerpt: text.length > limit ? "First 200,000 characters only" : excerpt,
+          });
         } catch {
           report(`Could not read ${f.name}.`);
         }
-      } else {
-        const text = (await f.text()).slice(0, 200_000);
-        next.push({ id: newId(), kind: "text", name: f.name, text });
       }
     }
     return next;
@@ -3031,7 +3037,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                                 className="flex items-center gap-1.5 rounded-lg bg-[var(--user-bubble)] px-2.5 py-1.5 text-[0.8125rem] text-[var(--txt)]"
                               >
                                 <span aria-hidden="true" className="shrink-0 text-[var(--txt-dim)]"><IconPaperclip /></span>
-                                <span title={a.name} className="font-mono truncate max-w-[140px]">{a.name}</span>
+                                <span className="min-w-0">
+                                  <span title={a.name} className="block font-mono truncate max-w-[140px]">{a.name}</span>
+                                  {a.excerpt && <span className="block text-xs text-[var(--txt-dim)]">{a.excerpt}</span>}
+                                </span>
                               </div>
                             )
                           )}
@@ -3512,7 +3521,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                       ) : (
                         <div className="flex h-14 items-center gap-1.5 rounded-lg bg-[var(--panel)] border border-[var(--bd)] px-2.5 text-[0.8125rem] text-[var(--txt)]">
                           <span aria-hidden="true" className="shrink-0 text-[var(--txt-dim)]"><IconPaperclip /></span>
-                          <span title={a.name} className="font-mono truncate max-w-[100px]">{a.name}</span>
+                          <span className="min-w-0">
+                            <span title={a.name} className="block font-mono truncate max-w-[140px]">{a.name}</span>
+                            {a.excerpt && <span role="status" className="block text-xs text-[var(--txt-dim)]">{a.excerpt}</span>}
+                          </span>
                         </div>
                       )}
                       <button
