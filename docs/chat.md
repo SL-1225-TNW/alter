@@ -4,7 +4,7 @@ Select the chat title to change its folder or project. On wider windows the head
 
 The model name opens connection, model, reasoning and context details. Open it with Enter to focus the first selector, or click and use Tab to reach it. The **+** menu contains attachments and scheduling. Type `/` for commands or `@` for a Claude Code session.
 
-Switching between Codex and Claude Code in one chat keeps each provider's own session. On your next send, Alter includes an excerpt of the dialogue that provider missed, with recent tool results (up to 60,000 characters). A new session or an older chat without a saved reply marker starts with the available chat history. The excerpt excludes hidden prompts, private peer messages and attachment data. Reattach images if the new provider needs to inspect them.
+Switching between Codex and Claude Code in one chat keeps each provider's own session. On your next send, Alter includes an excerpt of the dialogue that provider missed, with recent tool results (up to 60,000 characters). A new session or an older chat without a saved reply marker starts with the available chat history. The excerpt excludes hidden prompts, private peer messages and attachment data. When you switch connections in a chat with files, choose **Attach again** to select the files the new provider needs. Dismiss the reminder to continue without them.
 
 ## Text size and navigation
 
@@ -58,7 +58,7 @@ If you are on another chat when a card appears, that chat is marked unread and A
 
 ## Quoted replies
 
-Select text in an answer to start a side chat. The reply preview fits on one line. Hover over it to read the full quote, or select **×** to remove it.
+Select text in an answer to start a side chat. The reply preview fits on one line. Hover over it to read the full quote, or select **×** to remove it. If you remove the quote and leave the side chat empty, it disappears from the sidebar. A draft with a quote, text or files stays available while Alter is open.
 
 ## Interrupt and queue
 

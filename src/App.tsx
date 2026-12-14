@@ -277,6 +277,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     openProjectSettings(p.id);
   };
   const [activeId, setActiveId] = useState<string | null>(conversations[0]?.id ?? null);
+  const sideDrafts = useRef(new Map<string, string>());
   // Selecting or starting a chat must also leave whatever page (routines/settings/
   // skills) is open — otherwise the chat changes underneath a hidden main view.
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
@@ -327,6 +328,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     });
   }, [settings.frappeTools]);
   const [scheduled, setScheduled] = useState<Scheduled[]>(() => storage.loadScheduled());
+  const isSideDraft = (c: Conversation) =>
+    sideDrafts.current.has(c.id) && sideDrafts.current.get(c.id) === c.title && !c.messages.length &&
+    !c.pinned && !c.peer && !c.queue?.length && !scheduled.some(item => item.convId === c.id);
   const [quote, setQuote] = useState<string | null>(null); // selected passage the next message replies to
   const [selMenu, setSelMenu] = useState<{ x: number; y: number; text: string } | null>(null);
   const INFLIGHT_KEY = "alter.inflight";
@@ -346,6 +350,13 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   // error never shows under the chat you're viewing and survives switching chats.
   const [convErrors, setConvErrors] = useState<Record<string, string>>({});
   const [convInfos, setConvInfos] = useState<Record<string, string>>({});
+  const [fileReminders, setFileReminders] = useState<Record<string, boolean>>({});
+  const dismissFileReminder = (id: string) => setFileReminders(current => {
+    if (!current[id]) return current;
+    const next = { ...current };
+    delete next[id];
+    return next;
+  });
   const setConvError = (id: string, msg: string | null) =>
     setConvErrors((e) => {
       const next = { ...e };
@@ -565,8 +576,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     return () => document.removeEventListener("click", onClick);
   }, []);
   useEffect(() => {
-    storage.saveConversations(conversations, setSaveError);
-  }, [conversations]);
+    storage.saveConversations(sideDrafts.current.size ? conversations.filter(c => !isSideDraft(c)) : conversations, setSaveError);
+  }, [conversations, scheduled]);
   // Chats that were mid-turn when the app quit pick up where they left off.
   useEffect(() => {
     let ids: string[] = [];
@@ -837,8 +848,15 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     if (prev === next) return;
     shownChatRef.current = activeId;
     setFinding(false);
-    if (prev !== "new") recentChats.current = [prev, ...recentChats.current.filter((id) => id !== prev)].slice(0, 50);
-    draftsRef.current[prev] = liveDraftRef.current;
+    const leaving = sideDrafts.current.has(prev) && conversations.find(c => c.id === prev);
+    const draft = liveDraftRef.current;
+    if (leaving && isSideDraft(leaving) && !draft.quote && !draft.input.trim() && !draft.attachments.length && !fileReads[prev]) {
+      sideDrafts.current.delete(prev);
+      setConversations(chats => chats.filter(c => c !== leaving));
+    } else {
+      if (prev !== "new") recentChats.current = [prev, ...recentChats.current.filter((id) => id !== prev)].slice(0, 50);
+      draftsRef.current[prev] = draft;
+    }
     const saved = draftsRef.current[next];
     delete draftsRef.current[next];
     restoreDraft(saved);
@@ -1285,6 +1303,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
 
     const cut = opts?.text === undefined && editAt ? editAt.idx : null;
     if (cut !== null && editAt) restoreDraft(editAt.original);
+    sideDrafts.current.delete(convId);
+    dismissFileReminder(convId);
     const userMsg: Message = { role: "user", createdAt: Date.now(), content: shown, attachments: atts.length ? atts : undefined, quote: q ?? undefined, hidden: opts?.hidden, peerPrompt: !!opts?.onPeerReply || undefined };
     let priorMessages = opts?.historyOverride ?? (conversations.find((c) => c.id === convId)?.messages ?? []).slice(0, cut ?? undefined);
     updateConversation(convId, (c) => ({
@@ -2287,6 +2307,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   }, []);
 
   const deleteConversation = (id: string) => {
+    sideDrafts.current.delete(id);
+    dismissFileReminder(id);
     cancelAutoReply(id);
     autoSeenRef.current.delete(id);
     setAgents(({ [id]: _, ...rest }) => rest);
@@ -2339,6 +2361,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const switchConnection = (id: string) => {
     const conn = connections.find((c) => c.id === id);
     if (!conn) return;
+    if (active && id !== (active.connectionId ?? settings.activeConnectionId) &&
+        active.messages.some(m => m.role === "user" && !m.hidden && !m.peer && m.attachments?.length)) {
+      setFileReminders(prev => ({ ...prev, [active.id]: true }));
+    }
     if (activeId) setConvError(activeId, null);
     const s = { ...settings, activeConnectionId: id, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model: conn.model };
     setSettings(s);
@@ -2534,6 +2560,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     window.getSelection()?.removeAllRanges();
     if (sideChat) {
       const id = newId();
+      sideDrafts.current.set(id, text.slice(0, 40));
       setConversations((prev) => [
         { id, title: text.slice(0, 40), messages: [], createdAt: Date.now(), connectionId: settings.activeConnectionId, model: settings.model, effort: settings.effort, ...chatContext(active ?? undefined, draftProjectId, activeProjectId, folder) },
         ...prev,
@@ -3388,6 +3415,13 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 >
                   <IconClose />
                 </button>
+              </div>
+            )}
+            {active && fileReminders[active.id] && !attachments.length && !readingFiles && !editAt && (
+              <div className="mb-2 flex items-center gap-2 rounded-lg bg-[var(--panel)] pl-3 pr-1.5 py-1.5 text-[0.8125rem] text-[var(--txt-dim)]">
+                <span role="status" className="min-w-0 flex-1">Earlier files aren’t sent when you switch connections.</span>
+                <button className="shrink-0 font-medium text-[var(--txt)] hover:underline" onClick={() => fileInputRef.current?.click()}>Attach again</button>
+                <button className={compactAction} aria-label="Dismiss file reminder" onClick={() => dismissFileReminder(active.id)}><IconClose /></button>
               </div>
             )}
             {editAt && (
