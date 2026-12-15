@@ -156,6 +156,8 @@ Commit to `master` and push right away. After every fix, publish a new GitHub re
 
 ### Downloaded builds
 
+When a manually requested signed update is waiting for work, **Force update** offers **Stop and update**. Cancel keeps waiting. Confirmation saves pending chats and restarts with the verified download, interrupting unfinished work. Automatic installs still wait for idle.
+
 Set the GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for the updater key whose public half is in `src-tauri/tauri.conf.json`. Keep a secure backup. Existing installs only accept updates signed with the matching private key. Keep it out of source control, logs and release assets.
 
 Tagged packaging enables [Tauri updater artifacts](https://v2.tauri.app/plugin/updater/) and gives the two Mac archives distinct architecture names. The draft job runs `scripts/update-manifest.mjs` to check the six installers and verify each signed update with Minisign before writing `latest.json`. It points Apple Silicon and Intel Macs to separate archives, AppImage users to the AppImage and Windows users to the matching MSI or NSIS installer. Linux deb users update manually. Older builds without the signed updater need one manual upgrade.

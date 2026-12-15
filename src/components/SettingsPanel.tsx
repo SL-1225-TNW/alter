@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Connection, DEFAULT_SETTINGS, isClaudeCodeUrl, isCodexUrl, isLocalAgentUrl, MemoryItem, Project, PROVIDER_PRESETS, Routine, Settings, Skill, newId } from "../lib/store";
+import { storage, Connection, DEFAULT_SETTINGS, isClaudeCodeUrl, isCodexUrl, isLocalAgentUrl, MemoryItem, Project, PROVIDER_PRESETS, Routine, Settings, Skill, newId } from "../lib/store";
 import { listen } from "@tauri-apps/api/event";
 import { cliInstallTerminal, cliLogin, cliLoginTerminal, cliSetPath, cliStatus, CliStatus, codexCheck, testConnection } from "../lib/api";
 import { IconBlocks, IconChevronRight, IconClose, IconBookmark, IconClock, IconFolder, IconLifebuoy, IconPlug, IconPuzzle, IconSettings, IconSparkles } from "./Icons";
@@ -329,6 +329,19 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
     installing: "Installing…",
   };
   const updateLabel = phaseLabels[updatePhase] || (updating ? "Checking…" : "");
+  const forceReady = version?.autoSupported && updatePhase === "ready";
+  const forceUpdate = async () => {
+    if (!await confirmDialog("Stop all running chats and background tasks to update Alter now? Unfinished work may be lost. Cancel to keep waiting.", { confirmLabel: "Stop and update", destructive: true })) return;
+    setUpdating(true);
+    try {
+      await storage.saveBeforeRestart();
+      await invoke("force_update");
+    } catch (e) {
+      setUpdateNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setUpdating(false);
+    }
+  };
   const runUpdate = async () => {
     setUpdating(true);
     setUpdateNote(null);
@@ -612,8 +625,8 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
                       </>
                     }
                     control={
-                      <button onClick={() => void runUpdate()} disabled={!!updateLabel} className={`${action} disabled:opacity-60`}>
-                        {updateLabel || (version.releases ? "Check for updates" : "Update")}
+                      <button onClick={() => void (forceReady ? forceUpdate() : runUpdate())} disabled={updating || (!forceReady && !!updateLabel)} className={`${action} disabled:opacity-60`}>
+                        {forceReady ? "Force update" : updateLabel || (version.releases ? "Check for updates" : "Update")}
                       </button>
                     }
                   />

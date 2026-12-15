@@ -420,6 +420,11 @@ export const storage = {
   loadConversations: () => fileChats,
   saveConversations: saveChatsFile,
   retryChatSave: flushChats,
+  async saveBeforeRestart() {
+    for (let i = 0; chatWriting && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    await flushChats();
+    if (chatWriting || chatPending) throw new Error("Chats are still saving. Try again in a moment.");
+  },
   loadMemories: () => load<MemoryItem[]>("alter.memories", []),
   saveMemories: (m: MemoryItem[]) => save("alter.memories", m),
   loadRoutines: () => load<Routine[]>("alter.routines", []),

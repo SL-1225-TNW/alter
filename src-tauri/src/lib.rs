@@ -3374,6 +3374,7 @@ pub fn run() {
             claude_title,
             keep_awake,
             updater::update_now,
+            updater::signed::force_update,
             updater::set_auto_update,
             updater::update_status,
             load_conversations,

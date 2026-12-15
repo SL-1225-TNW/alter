@@ -59,8 +59,8 @@ fn wanted() -> bool {
     enabled() || MANUAL.load(Ordering::SeqCst)
 }
 
-fn can_install(auto: bool, manual: bool, running: bool, visible: bool) -> bool {
-    !running && (manual || (auto && !visible))
+fn can_install(auto: bool, manual: bool, running: bool, visible: bool, force: bool) -> bool {
+    if force { manual } else { !running && (manual || (auto && !visible)) }
 }
 
 fn finished(app: &AppHandle, phase: &'static str, message: &str) {
@@ -117,7 +117,16 @@ async fn check(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
     Ok(())
 }
 
-fn install(app: &AppHandle, quitting: bool) -> bool {
+#[tauri::command]
+pub fn force_update(app: AppHandle) -> Result<(), String> {
+    if supported() && install(&app, false, true) {
+        Ok(())
+    } else {
+        Err("The pending update is no longer available. Check for updates again.".into())
+    }
+}
+
+fn install(app: &AppHandle, quitting: bool, force: bool) -> bool {
     let visible = !quitting
         && app
             .get_webview_window("main")
@@ -127,7 +136,10 @@ fn install(app: &AppHandle, quitting: bool) -> bool {
         return INSTALLING.load(Ordering::SeqCst);
     };
     let manual = MANUAL.load(Ordering::SeqCst);
-    if !can_install(enabled(), manual, busy(app), visible) {
+    if force && !manual {
+        return false;
+    }
+    if !can_install(enabled(), manual, busy(app), visible, force) {
         if !quitting {
             let (phase, note) = if manual {
                 ("ready", "Alter will restart after active work finishes.")
@@ -197,7 +209,7 @@ pub fn background_restart() -> bool {
 }
 
 pub fn before_exit(app: &AppHandle) -> bool {
-    install(app, true)
+    install(app, true, false)
 }
 
 pub fn start(app: AppHandle) {
@@ -222,7 +234,7 @@ pub fn start(app: AppHandle) {
                     );
                 }
             }
-            install(&app, false);
+            install(&app, false, false);
             delay = if STAGED.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
                 Duration::from_secs(10)
             } else {
@@ -248,11 +260,12 @@ mod tests {
     }
 
     #[test]
-    fn running_work_always_blocks_installation() {
+    fn only_confirmed_manual_updates_interrupt_running_work() {
         for auto in [true, false] {
             for manual in [true, false] {
                 for visible in [true, false] {
-                    assert!(!can_install(auto, manual, true, visible));
+                    assert!(!can_install(auto, manual, true, visible, false));
+                    assert_eq!(can_install(auto, manual, true, visible, true), manual);
                 }
             }
         }
@@ -260,9 +273,9 @@ mod tests {
 
     #[test]
     fn disabling_after_download_prevents_hidden_or_exit_install() {
-        assert!(can_install(true, false, false, false));
-        assert!(!can_install(false, false, false, false));
-        assert!(!can_install(true, false, false, true));
-        assert!(can_install(false, true, false, true));
+        assert!(can_install(true, false, false, false, false));
+        assert!(!can_install(false, false, false, false, false));
+        assert!(!can_install(true, false, false, true, false));
+        assert!(can_install(false, true, false, true, false));
     }
 }
