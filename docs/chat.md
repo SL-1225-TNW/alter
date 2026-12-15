@@ -199,7 +199,7 @@ Settings, General, Agent browser (on by default). A real browser window that cha
 
 The globe button (**Browser**) in the chat header shows the agent browser next to the chat, so you can watch and step in without switching windows. It also opens by itself the first time the chat you are looking at starts a browser step, unless you closed it.
 
-- The pane shows the browser's front tab with back, forward, reload and an address bar. It refreshes right after you interact, checks more often for a second to catch delayed changes, then returns to one check per second. Enter a URL, a local preview such as `localhost:3000`, or a Google search. Escape cancels an address edit.
+- The pane shows the browser's front tab with back, forward, reload and an address bar. It refreshes right after you interact, checks more often for a second to catch delayed changes, then returns to one check per second. Enter a URL, a local preview such as `localhost:3000`, or a Google search. If a navigation fails, **Edit address** restores what you typed so you can correct it. Escape cancels an address edit.
 - Click the picture to click the page. Click once, then type: letters, Enter, Backspace, Tab, arrows and Cmd V or Ctrl V go to the page. Shift Tab moves focus out of the page. Scroll over the page or an inner list with the wheel.
 - **Open in browser** opens the current page in your default browser, such as Brave. The agent keeps using its own browser. Click × or the globe button again to close it. If a chat is still running, the browser stays until that chat is done. Alter also closes it after 2 minutes with no chat running, and always when you quit.
 - When the browser is not running the pane offers **Start browser** to browse directly inside Alter.

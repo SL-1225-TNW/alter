@@ -18,7 +18,8 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
   const [shot, setShot] = useState<Shot | null>(null);
   const [state, setState] = useState<"loading" | "live" | "off" | "error">("loading");
   const [error, setError] = useState("");
-  const [actError, setActError] = useState("");
+  const [actError, setActError] = useState<{ message: string; address?: string } | null>(null);
+  const addressRef = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -88,9 +89,12 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
     const pending = actions.current.then(async () => {
       try {
         await invoke(cmd, args);
-        setActError("");
+        setActError(null);
       } catch (e) {
-        setActError(String(e).replace(/^Error:\s*/, ""));
+        setActError({
+          message: String(e).replace(/^Error:\s*/, ""),
+          address: cmd === "pane_navigate" && args.action === "open" && typeof args.url === "string" ? args.url : undefined,
+        });
       }
     });
     actions.current = pending;
@@ -151,6 +155,7 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
           <IconReload />
         </button>
         <input
+          ref={addressRef}
           value={address}
           disabled={state !== "live"}
           onFocus={(e) => {
@@ -231,7 +236,19 @@ export default function BrowserPane({ onClose }: { onClose: () => void }) {
         {state === "error" && <p className="p-6 text-center text-sm text-red-400">{error}</p>}
       </div>
       <p className={`shrink-0 border-t border-[var(--bd-soft)] px-3 py-1.5 text-xs ${actError ? "text-red-400" : "text-[var(--txt-faint)]"}`}>
-        {actError || (state === "live" ? "Click the page to type or scroll. Shift + Tab returns to the toolbar." : "Live view of the agent browser.")}
+        {actError?.message || (state === "live" ? "Click the page to type or scroll. Shift + Tab returns to the toolbar." : "Live view of the agent browser.")}
+        {actError?.address && state === "live" && (
+          <button
+            className="ml-2 text-[var(--txt)] underline"
+            onClick={() => {
+              addressRef.current?.focus();
+              setAddress(actError.address!);
+              setActError(null);
+            }}
+          >
+            Edit address
+          </button>
+        )}
       </p>
     </ResizablePane>
   );

@@ -412,6 +412,7 @@ const assert = require("node:assert/strict");
             image: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
         }
         if (["agent_browser_open", "pane_navigate", "pane_click", "pane_type", "pane_key"].includes(cmd)) {
+          if (cmd === "pane_navigate" && args.url === "localhost:3001/dashboard/new") throw new Error("Could not navigate to this page");
           if (cmd === "pane_click") await new Promise(resolve => setTimeout(resolve, 100));
           window.browserActions.push([cmd, args]);
           return;
@@ -422,6 +423,13 @@ const assert = require("node:assert/strict");
     await button("Browser").click();
     await button("Start browser").click();
     const address = page.getByLabel("Browser address");
+    await address.fill("localhost:3001/dashboard/new");
+    await address.press("Enter");
+    await button("Edit address").click();
+    assert.equal(await address.inputValue(), "localhost:3001/dashboard/new");
+    assert.ok(await address.evaluate(el => document.activeElement === el));
+    await address.press("Escape");
+    assert.equal(await address.inputValue(), "http://localhost:3000/");
     await address.fill("localhost:3000");
     await address.press("Enter");
     await page.getByAltText("Local preview").click();
