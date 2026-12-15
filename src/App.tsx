@@ -2976,6 +2976,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         routines={routines}
         scheduledIds={scheduled.map((x) => x.convId)}
         jobs={jobs}
+        asks={asks}
         streamingIds={streamingIds}
         projects={projects}
         activeProjectId={activeProjectId}

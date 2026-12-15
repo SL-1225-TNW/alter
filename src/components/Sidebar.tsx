@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Conversation, IS_MAC, Project, Routine, routineLabels } from "../lib/store";
 import { projectLabel, sidebarProject } from "../lib/chatProject";
 import { confirmDialog } from "../lib/confirm";
+import type { ToolAsk } from "../lib/api";
 import Logo from "./Logo";
 import SelectField from "./SelectField";
 import { IconCheck, IconClose, IconChevronRight, IconClock, IconFolder, IconFolderOpen, IconPlus, IconSearch } from "./Icons";
@@ -14,6 +15,7 @@ interface Props {
   routines: Routine[];
   streamingIds: string[];
   scheduledIds?: string[];
+  asks: Record<string, ToolAsk[]>;
   jobs?: Record<string, { since: number; step?: string }>;
   projects: Project[];
   activeProjectId: string | null;
@@ -41,6 +43,7 @@ function GroupHeader({
   folded,
   isProject = false,
   running,
+  needsInput,
   onToggle,
   children,
 }: {
@@ -49,6 +52,7 @@ function GroupHeader({
   folded: boolean;
   isProject?: boolean;
   running?: boolean;
+  needsInput?: boolean;
   onToggle: () => void;
   children?: React.ReactNode;
 }) {
@@ -61,7 +65,7 @@ function GroupHeader({
           </span>
         )}
         <span className="truncate">{label}</span>
-        {folded && running && <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" role="img" aria-label="Running" />}
+        {folded && needsInput ? <span className="shrink-0 text-xs font-medium text-[var(--txt)]">Needs input</span> : folded && running && <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" role="img" aria-label="Running" />}
         <span className={`shrink-0 transition-transform [&_svg]:h-3 [&_svg]:w-3 ${folded ? "" : "rotate-90 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"}`} aria-hidden>
           <IconChevronRight />
         </span>
@@ -79,6 +83,7 @@ export default function Sidebar({
   routines,
   streamingIds,
   scheduledIds = [],
+  asks,
   jobs = {},
   projects,
   activeProjectId,
@@ -231,6 +236,7 @@ export default function Sidebar({
       } catch {}
       return next;
     });
+  const needsInput = (c: Conversation) => !!asks[c.id]?.length;
   const renderSection = (s: Section) => {
     const folded = !q && collapsed.includes(s.key);
     const isProject = s.folder !== undefined;
@@ -244,6 +250,7 @@ export default function Sidebar({
             title={s.folder || s.label}
             folded={folded}
             isProject={isProject}
+            needsInput={folded && s.items.some(needsInput)}
             running={folded && s.items.some((c) => streamingIds.includes(c.id))}
             onToggle={() => toggleGroup(s.key)}
           >
@@ -318,7 +325,7 @@ export default function Sidebar({
             }
           }}
         >
-          {streamingIds.includes(c.id) && (
+          {!needsInput(c) && streamingIds.includes(c.id) && (
             <span
               className={`${nested ? "absolute left-3" : "mr-2"} h-2 w-2 shrink-0 rounded-full bg-indigo-500 motion-safe:animate-pulse`}
               title="Running"
@@ -332,7 +339,11 @@ export default function Sidebar({
             {q && !c.title.toLowerCase().includes(q) && (
               <span className="block truncate pb-0.5 text-xs leading-tight text-[var(--txt-faint)]">{snippet(c)}</span>
             )}
-            {streamingIds.includes(c.id) && jobs[c.id] && (
+            {needsInput(c) ? (
+              <span className="block pb-1 text-xs font-medium leading-4 text-[var(--txt)]">
+                {asks[c.id][0].questions ? "Waiting for your answer" : "Waiting for approval"}
+              </span>
+            ) : streamingIds.includes(c.id) && jobs[c.id] && (
               <span className="flex gap-2 pb-1 text-xs leading-4 text-[var(--txt-dim)]" title={jobs[c.id].step}>
                 <span className="min-w-0 flex-1 truncate">{jobs[c.id].step || "Thinking"}</span>
                 <span className="shrink-0 tabular-nums">{since(jobs[c.id].since)}</span>
@@ -519,11 +530,12 @@ export default function Sidebar({
         {sections.filter((s) => s.key === "pinned").map(renderSection)}
         {!q && routineRows.length > 0 && (
           <div>
-            <GroupHeader label="Routines" folded={collapsed.includes("routines")} onToggle={() => toggleGroup("routines")} />
+            <GroupHeader label="Routines" needsInput={routineRows.some(({ runs }) => runs.some(needsInput))} folded={collapsed.includes("routines")} onToggle={() => toggleGroup("routines")} />
             {!collapsed.includes("routines") && <div className="space-y-0.5">
               {routineRows.map(({ routine, runs }) => {
                 const activeHere = runs.some((x) => x.id === activeId);
-                const running = runs.some((x) => streamingIds.includes(x.id));
+                const waiting = runs.some(needsInput);
+                const running = !waiting && runs.some((x) => streamingIds.includes(x.id));
                 return (
                   <button
                     key={routine.id}
@@ -539,7 +551,7 @@ export default function Sidebar({
                         as "this is going" on a routine that is merely scheduled. */}
                     {running && <span className="mr-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--txt-dim)] animate-pulse" />}
                     <span className={`flex-1 truncate ${routine.enabled ? "" : "opacity-50"}`}>{labels.get(routine.id) ?? routine.name}</span>
-                    {runs.length > 0 && (
+                    {waiting ? <span className="ml-1.5 shrink-0 text-xs font-medium text-[var(--txt)]">Needs input</span> : runs.length > 0 && (
                       <span className="ml-1.5 text-xs text-[var(--txt-faint)]">{runs.length}</span>
                     )}
                   </button>
