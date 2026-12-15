@@ -2104,8 +2104,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     setConvError(convId, null);
     setError(null);
   };
-  const ResumeButton = ({ convId, text, cls }: { convId: string; text: string; cls: string }) => {
-    const at = limitResetAt(text);
+  const ResumeButton = ({ convId, text, cls, received }: { convId: string; text: string; cls: string; received?: number }) => {
+    const at = limitResetAt(text, received);
+    if (received && at && (at <= Date.now() || at - received > 301 * 60_000)) return null;
     if (!at || scheduled.some((x) => x.convId === convId && Math.abs(x.at - at) < 120_000)) return null;
     return (
       <button onClick={() => resumeAt(convId, at)} className={cls} title="Sends “Continue from where you stopped.” into this chat when the limit resets">
@@ -3334,6 +3335,21 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                           </button>
                         )}
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 select-none">
+                          {!activeStreaming && !active.peer && i === active.messages.length - 1 &&
+                            plainReply(m) && limitNotice.test(active.messages[i].content.trim()) &&
+                            !scheduled.some(x => x.convId === active.id && x.text === "Continue from where you stopped.") &&
+                            active.messages.some(x => x.role === "user" && !x.hidden) && (
+                            <>
+                              <button type="button" className="rounded-lg border border-[var(--bd)] px-3 py-1 text-[0.8125rem] hover:bg-[var(--panel-2)]"
+                                onClick={() => retryFailed(active.messages.map(x => x.role === "user" && !x.hidden).lastIndexOf(true))}>
+                                Resume task
+                              </button>
+                              {m.createdAt && m.content.includes("5-hour limit") && (
+                                <ResumeButton convId={active.id} text={active.messages[i].content} received={m.createdAt}
+                                  cls="rounded-lg px-3 py-1 text-[0.8125rem] hover:bg-[var(--panel-2)]" />
+                              )}
+                            </>
+                          )}
                           <CopyIconButton text={m.content} />
                           <MessageTime at={m.createdAt} />
                           {extractArtifacts(m.content).map((a, k, blocks) => (
@@ -3362,7 +3378,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 <button type="button" aria-label="View agent progress" onClick={() => showTasks(true)}
                   className="block w-full rounded-lg text-left text-[0.8125rem] leading-5 text-[var(--txt-dim)] hover:text-[var(--txt)]">
                   <span role="status" className="block">
-                    {researchers.filter(t => t.status === "completed").length} of {researchers.length} agents finished
+                    {(["running", "completed", "failed", "stopped"] as const).map(status => {
+                      const count = researchers.filter(task => task.status === status).length;
+                      return count ? `${count} ${status}` : null;
+                    }).filter(Boolean).join(" · ")}
                   </span>
                   {researchers.filter(t => t.status === "running").slice(0, 3).map(t => (
                     <span key={t.id} className="block truncate">

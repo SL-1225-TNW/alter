@@ -10,10 +10,13 @@ const turn = [
   task("a", "progress", { description: "Running focus checks", usage: { tool_uses: 4 } }),
   task("b", "started", { task_type: "local_bash", description: "node scripts/test.js --fixture=mock --report=full" }),
   task("b", "notification", { status: "completed", summary: "All tests passed" }),
-  task("c", "started", { task_type: "local_bash", description: "npm run lint" }),
+  task("c", "started", { task_type: "local_agent", subagent_type: "Reviewer", description: "npm run lint" }),
   task("c", "notification", { status: "failed", summary: "Check the configuration" }),
   task("d", "started", { task_type: "local_bash", description: "Check output" }),
-  [2200, task("a", "notification", { status: "completed", summary: "Navigation works", usage: { tool_uses: 4 } })[1]],
+  task("nested", "started", { parent_task_id: "a", owned_by_subagent: true, is_backgrounded: false,
+    task_type: "local_bash", description: "for i in $(seq 1 60); do sysctl -n vm.loadavg; sleep 10; done" }),
+  [2200, task("nested", "notification", { status: "completed" })[1]],
+  [100, task("a", "notification", { status: "completed", summary: "Navigation works", usage: { tool_uses: 4 } })[1]],
   [2500, JSON.stringify({ type: "result", result: "Finished checking navigation." })],
 ];
 
@@ -37,7 +40,13 @@ const turn = [
     });
     fs.writeFileSync(chatsPath, JSON.stringify(chats));
     const recovered = [[1, JSON.stringify({ type: "result", result: "The change is ready." })]];
-    fs.writeFileSync(path.join(dir, "replay.json"), JSON.stringify({ claude_code: [recovered, turn, turn] }));
+    const capped = [
+      task("cap", "started", { task_type: "local_agent", description: "Research in progress" }),
+      [1, JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Saved preliminary findings." }] } })],
+      [900, JSON.stringify({ type: "result", result: "You've hit your 5-hour limit · resets 3:20pm (Asia/Calcutta)" })],
+    ];
+    const resumed = [[1, JSON.stringify({ type: "result", result: "Research resumed." })]];
+    fs.writeFileSync(path.join(dir, "replay.json"), JSON.stringify({ claude_code: [recovered, turn, turn, capped] }));
     process.env.ALTER_HARNESS_DIR = dir;
     const { createServer } = await import("vite");
     server = await createServer({
@@ -65,12 +74,13 @@ const turn = [
     const box = page.getByLabel("Message Alter", { exact: true });
     await box.fill("Review keyboard navigation and run the tests.");
     await box.press("Enter");
-    await button("View agent progress").getByText(/focus checks/).waitFor();
+    await button("View agent progress").getByText(/Waiting for system load to drop/).waitFor();
     assert.equal(await tasks.textContent(), "Tasks2");
+    await button("View agent progress").getByText("1 running · 1 failed").waitFor();
     assert.equal(await pane.count(), 0);
     assert.equal(await tasks.getAttribute("aria-expanded"), "false");
     await tasks.click();
-    await pane.getByText("focus checks", { exact: true }).waitFor();
+    await pane.getByText("Waiting for system load to drop", { exact: true }).waitFor();
     await pane.getByText("All tests passed").waitFor();
     await pane.getByText("Check the configuration").waitFor();
     await pane.getByText("Review keyboard navigation").click();
@@ -140,9 +150,40 @@ const turn = [
     await button("Clear stopped tasks").click();
     await button("Clear failed tasks").click();
     await pane.waitFor({ state: "hidden" });
+    await page.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      document.hasFocus = () => false;
+      window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+        if (cmd === "notify") window.notice = args.body;
+        return invoke(cmd, args);
+      };
+    });
+    await box.fill("Continue the research.");
+    await box.press("Enter");
+    await tasks.waitFor();
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 60000;
+    });
+    await button("Resume task").waitFor();
+    await page.getByText("Saved preliminary findings.", { exact: true }).waitFor();
+    assert.match(await page.evaluate(() => window.notice), /Usage limit reached/);
+    if (await tasks.getAttribute("aria-expanded") === "false") await tasks.click();
+    await pane.getByText("Stopped at the usage limit").waitFor();
+    const saved = chats.find(chat => chat.title === "Weekly report draft");
+    saved.messages = [
+      { role: "user", content: "Continue the research." },
+      { role: "assistant", content: JSON.parse(capped.at(-1)[1]).result },
+    ];
+    fs.writeFileSync(chatsPath, JSON.stringify(chats));
+    fs.writeFileSync(path.join(dir, "replay.json"), JSON.stringify({ claude_code: [resumed] }));
     await page.reload();
     await box.waitFor();
     assert.equal(await tasks.count(), 0);
+    await chat("Weekly report draft");
+    await button("Resume task").click();
+    await page.getByText("Research resumed.", { exact: true }).waitFor();
+    assert.equal(await button("Resume task").count(), 0);
     assert.deepEqual(errors, []);
     console.log("Passed background tasks, closing during a run, browser switching, chat isolation and narrow layout.");
   } finally {

@@ -90,6 +90,12 @@ Send becomes available when the file finishes loading. Other chats remain availa
 
 ## Long runs
 
+The sidebar shows when a chat needs approval or an answer. Collapsed groups show **Needs input**. A stopped or failed chat no longer sends a success notification. Stop also works while Alter prepares a Claude or Codex connection.
+
+The task count includes independent jobs. A foreground command inside a Claude agent appears as a step on that agent. If the command checks the system load in a loop before a benchmark, Alter shows what the agent is waiting for.
+
+After a Claude limit notice, wait until the displayed reset time and choose **Resume task** to continue from the latest results. If the five-hour reset is still ahead, you can choose the timed **Continue** option to schedule a follow-up. A reset alone does not restart work. If Claude reports an error instead, use **Resume** or **Retry** on the affected message.
+
 The status line and sidebar show short actions such as “Running a command”. Click the task name or running task count above the composer to open or close task details. The timer shows total elapsed time. Alter asks agents to batch file searches. If Claude exits while another process keeps its output open, the chat reports the interruption so you can resume. Expand the activity summary in chat to see the individual steps and command excerpts.
 
 A turn has no step or time limit, for Claude Code, Codex and HTTP models alike. It runs until the model is done or you press Stop. Long HTTP model runs may take many tool steps, but they are supported; the UI does not require switching to Claude Code. For HTTP models Alter also:
