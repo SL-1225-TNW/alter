@@ -768,8 +768,19 @@ export interface AgentRun {
   summary?: string;
 }
 
+export const limitNotice = /(?:^|\n\n)You['’]ve hit your (?:5-hour|weekly|session|usage) limit\s*[·•-]\s*resets? [^\n]+$/i;
+
 const agentStatus = (s: unknown): AgentRun["status"] =>
-  s === "completed" ? "completed" : s === "failed" || s === "error" ? "failed" : s === "killed" || s === "stopped" || s === "cancelled" ? "stopped" : "running";
+  s === "completed" ? "completed" : s === "failed" || s === "error" ? "failed" : s === "killed" || s === "stopped" || s === "cancelled" || s === "canceled" ? "stopped" : "running";
+
+function agentStep(description: unknown): string {
+  const step = String(description ?? "").replace(/^Running\s+/, "");
+  if (/\b(?:for|while|until)\b/.test(step) && /\bsleep\s+\d/.test(step)) {
+    if (/\b(?:vm\.loadavg|loadavg)\b/.test(step)) return "Waiting for system load to drop";
+    return "Waiting for a condition";
+  }
+  return step;
+}
 
 export interface AskQuestion {
   id?: string;
@@ -897,6 +908,7 @@ export async function claudeCodeChat(
   let interrupted = false;
   let failure = "Claude Code stopped before finishing the turn.";
   const smoother = makeSmoother(onDelta);
+  const foreground = new Map<string, { parent: string; step: string }>();
   const agents = new Map<string, AgentRun>();
 
   const channel = new Channel<string>();
@@ -947,6 +959,30 @@ export async function claudeCodeChat(
       }
 
       if (ev.type === "system" && typeof ev.subtype === "string" && ev.subtype.startsWith("task_") && ev.task_id) {
+        const child = foreground.get(ev.task_id);
+        if (child) {
+          if (ev.subtype === "task_notification" || (ev.subtype === "task_updated" && agentStatus(ev.patch?.status) !== "running")) {
+            const parent = agents.get(child.parent);
+            if (parent && parent.step === child.step) {
+              parent.step = "Working";
+              onAgents?.([...agents.values()].map(x => ({ ...x })));
+            }
+            foreground.delete(ev.task_id);
+          }
+          return;
+        }
+        if (ev.subtype === "task_started" && ev.task_type === "local_bash" && ev.is_backgrounded === false && ev.parent_task_id) {
+          const parent = agents.get(ev.parent_task_id);
+          if (parent) {
+            const step = agentStep(ev.description);
+            foreground.set(ev.task_id, { parent: parent.id, step });
+            if (parent.status === "running" && step) {
+              parent.step = step;
+              onAgents?.([...agents.values()].map(x => ({ ...x })));
+            }
+            return;
+          }
+        }
         const a: AgentRun = agents.get(ev.task_id) ?? { id: String(ev.task_id), desc: "", type: "", status: "running" };
         if (ev.subtype === "task_started") {
           a.desc = String(ev.description ?? a.desc);
@@ -954,10 +990,10 @@ export async function claudeCodeChat(
           a.backgroundTask = !a.type && ev.task_type !== "local_agent";
           if (a.backgroundTask) a.desc = compactCommand(a.desc, cwd);
         } else if (ev.subtype === "task_progress") {
-          a.step = String(ev.description ?? "").replace(/^Running\s+/, "");
+          a.step = agentStep(ev.description);
           if (typeof ev.usage?.tool_uses === "number") a.tools = ev.usage.tool_uses;
         } else if (ev.subtype === "task_updated" && ev.patch?.status) {
-          a.status = agentStatus(ev.patch.status);
+          if (a.status === "running") a.status = agentStatus(ev.patch.status);
         } else if (ev.subtype === "task_notification") {
           a.status = agentStatus(ev.status);
           if (typeof ev.summary === "string") a.summary = a.backgroundTask ? compactCommand(ev.summary, cwd) : ev.summary;
@@ -1085,7 +1121,11 @@ export async function claudeCodeChat(
             `🔒 Claude needs permission to run: ${what}\n\n` +
             `Switch the mode to **Auto** (bottom-left) to let it act freely, then resend.`;
         }
-        if ((!streamed || denials.length) && !interrupted) {
+        if (limitNotice.test(result.trim()) && streamed && streamed.trim() !== result.trim()) {
+          const partial = streamed.trimEnd();
+          streamed = result.startsWith(partial) ? result : partial + "\n\n" + result;
+          smoother.push(streamed);
+        } else if ((!streamed || denials.length) && !interrupted) {
           streamed = result;
           smoother.push(streamed);
         }

@@ -113,6 +113,8 @@ const savedUsage = (name: string): UsageReading | undefined => {
   }
 };
 
+type TurnOutcome = "finished" | "stopped" | "limited" | "failed";
+
 const plainReply = (m: Message) => m.role === "assistant" && !m.peer && !m.handoff && !m.summary && !m.needsClaudeCode && !m.sentTo;
 
 function groupMessages(messages: Message[], streaming = false): RenderItem[] {
@@ -178,6 +180,7 @@ function groupMessages(messages: Message[], streaming = false): RenderItem[] {
 }
 
 import {
+  limitNotice,
   buildHistory,
   buildSystemPrompt,
   AgentRun,
@@ -1083,6 +1086,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       /\/login|not (signed|logged) in|isn't signed in|sign in|log in|invalid api key|oauth|access token|\b401\b|unauthor/i.test(raw)
     )
       return `${isCodexUrl(settings.baseUrl) ? "Codex" : "Claude Code"} isn't signed in, or its login expired. Sign in to continue.`;
+    if (limitNotice.test(raw.trim())) return raw.trim();
+    if (!isClaudeCodeUrl(settings.baseUrl) && /(?:session|usage|weekly) limit|limit reached/i.test(raw)) return raw;
     const limit = raw.match(/(?:session|usage)\s+limit[^\n.]*?(resets?[^\n.]*)/i);
     if (limit || /hit your (?:session|usage|weekly) limit|limit reached/i.test(raw))
       return `Claude Code session limit reached${
@@ -1460,7 +1465,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       });
     };
     setJobs((j) => ({ ...j, [convId!]: { since: j[convId!]?.since ?? startedAt } }));
+    let outcome: TurnOutcome = "failed";
     const endStream = () => {
+      if (controller.signal.aborted || interruptsRef.current[convId!]) outcome = "stopped";
       if (room && (controller.signal.aborted || interruptsRef.current[convId!])) bridgeRounds.current.delete(room);
       setJobs((j) => {
         const next = { ...j };
@@ -1468,9 +1475,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         return next;
       });
       setAgents((all) => all[convId!]?.some((x) => x.status === "running")
-        ? { ...all, [convId!]: all[convId!].map((x) => x.status === "running" ? { ...x, status: "stopped" } : x) }
+        ? { ...all, [convId!]: all[convId!].map((x) => x.status === "running" ? { ...x, status: "stopped", summary: outcome === "limited" ? "Stopped at the usage limit" : x.summary } : x) }
         : all);
-      finishedTurn(convId!, Date.now() - startedAt);
+      finishedTurn(convId!, Date.now() - startedAt, outcome);
       setInflight(convId!, false);
       setStreamingIds((ids) => ids.filter((x) => x !== convId));
       delete abortsRef.current[convId!];
@@ -1655,6 +1662,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             lastTokens: r.tokens ?? c.lastTokens,
             messages: [...c.messages.slice(0, -1), ...(reply.content ? [reply] : [])],
           }));
+          outcome = r.interrupted ? "stopped" : r.content.trim() ? "finished" : "failed";
           if (room && r.interrupted) bridgeRounds.current.delete(room);
           if (!r.interrupted && !controller.signal.aborted && !interruptsRef.current[convId] && reply.content.trim()) opts?.onPeerReply?.(reply);
           return;
@@ -1702,11 +1710,13 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             ...(reply.content ? [reply] : []),
           ],
         }));
+        outcome = interrupted ? "stopped" : limitNotice.test(content.trim()) ? "limited" : "finished";
         if (room && interrupted) bridgeRounds.current.delete(room);
         if (!interrupted && !controller.signal.aborted && !interruptsRef.current[convId] && reply.content.trim()) opts?.onPeerReply?.(reply);
       } catch (e: unknown) {
         const msg = typeof e === "string" ? e : (e as Error)?.message ?? String(e);
         if (!controller.signal.aborted && !interruptsRef.current[convId]) {
+          if (limitNotice.test(msg.trim())) outcome = "limited";
           setConvError(convId, humanizeError(msg));
           if (room) bridgeRounds.current.delete(room);
           if (!opts?.onPeerReply) markFailed(convId, humanizeError(msg));
@@ -1968,6 +1978,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         }
       }
       if (interrupted) {
+        outcome = "stopped";
         updateConversation(convId, (c) => {
           const msgs = c.messages.slice(0, -1);
           if (full) msgs.push(assistantMessage(full));
@@ -1977,6 +1988,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         return;
       }
       const ccConnection = (settings.connections ?? []).find((c) => isClaudeCodeUrl(c.baseUrl) && !c.apiKey) ?? (settings.connections ?? []).find((c) => isClaudeCodeUrl(c.baseUrl));
+      if (full.trim()) outcome = "finished";
       let deadEnd = false;
       if (!full && !controller.signal.aborted) {
         if (images.length) {
@@ -2712,13 +2724,17 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   activeIdRef.current = activeId;
   const convsRef = useRef(conversations);
   convsRef.current = conversations;
-  const finishedTurn = (cid: string, ms: number) => {
+  const finishedTurn = (cid: string, ms: number, outcome: TurnOutcome) => {
     const viewing = cid === activeIdRef.current && document.hasFocus();
     updateConversation(cid, (c) => ({ ...c, lastAt: Date.now(), unread: viewing ? c.unread : true }));
     const conv = convsRef.current.find((c) => c.id === cid);
     if (viewing || ms < 20000 || conv?.muted) return;
     const mins = Math.round(ms / 60000);
-    void invoke("notify", { title: conv?.title || "Alter", body: `Finished${mins >= 1 ? ` after ${mins} min` : ""}. Ready for you.` }).catch(() => {});
+    if (outcome === "stopped") return;
+    const body = outcome === "limited" ? "Usage limit reached. Resume the task after the reset."
+      : outcome === "failed" ? "The task stopped. Open the chat to see what happened."
+      : `Finished${mins >= 1 ? ` after ${mins} min` : ""}. Ready for you.`;
+    void invoke("notify", { title: conv?.title || "Alter", body }).catch(() => {});
   };
   useEffect(() => {
     const clear = () => {
