@@ -59,7 +59,6 @@ const MessageTime = memo(function MessageTime({ at }: { at?: number }) {
 const assistantMessage = (content: string, createdAt = Date.now()): Message => ({ role: "assistant", content, createdAt });
 const unreadBridgeNotice = "A bridge message is still unread.";
 
-type StepNote = { m: Message; i: number; after: number };
 
 const workedFor = (ms: number) => {
   const sec = Math.max(1, Math.round(ms / 1000));
@@ -68,7 +67,7 @@ const workedFor = (ms: number) => {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
 };
 
-function ToolSteps({ lines, notes, live, start, end }: { lines: string[]; notes: StepNote[]; live: boolean; start?: number; end?: number }) {
+function ToolSteps({ lines, live, start, end }: { lines: string[]; live: boolean; start?: number; end?: number }) {
   const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(50);
   const count = lines.length;
@@ -77,15 +76,6 @@ function ToolSteps({ lines, notes, live, start, end }: { lines: string[]; notes:
     const completed = live ? lines.slice(0, -1) : lines;
     return completed.length ? stepSummary(completed) : "Show activity";
   }, [live, lines, count, start, end]);
-  const entries = useMemo(() => {
-    const out: { key: string; text: string; step?: number }[] = [];
-    let n = 0;
-    for (let k = 0; k <= lines.length; k++) {
-      for (const note of notes) if (note.after === k) out.push({ key: `n${note.i}`, text: note.m.content });
-      if (k < lines.length) out.push({ key: `s${k}`, text: lines[k], step: ++n });
-    }
-    return out;
-  }, [lines, notes]);
   if (!count) return null;
   return (
     <div className="text-[0.8125rem] leading-[1.5] text-[var(--txt-dim)]">
@@ -101,18 +91,18 @@ function ToolSteps({ lines, notes, live, start, end }: { lines: string[]; notes:
       {expanded && (
         <div className="ml-2 mt-1 max-h-56 overflow-y-auto overscroll-contain border-l border-[var(--bd)] pl-4">
           <ol className="list-inside list-decimal space-y-1 marker:text-[var(--txt-faint)]">
-            {entries.slice(-limit).reverse().map((e) => (
-              <li key={e.key} value={e.step} className={`whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${e.step ? "" : "list-none text-[var(--txt)]"}`}>{e.text}</li>
+            {lines.slice(-limit).reverse().map((line, i) => (
+              <li key={count - i} value={count - i} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{line}</li>
             ))}
           </ol>
-          {entries.length > limit && <button className="mt-2 hover:underline" onClick={() => setLimit(limit + 50)}>Show earlier steps</button>}
+          {lines.length > limit && <button className="mt-2 hover:underline" onClick={() => setLimit(limit + 50)}>Show earlier steps</button>}
         </div>
       )}
     </div>
   );
 }
 
-type RenderItem = { kind: "tools"; lines: string[]; notes: StepNote[]; key: string; live: boolean; start?: number; end?: number } | { kind: "msg"; m: Message; i: number } | { kind: "stopped"; key: string; index: number };
+type RenderItem = { kind: "tools"; lines: string[]; key: string; live: boolean; start?: number; end?: number } | { kind: "msg"; m: Message; i: number } | { kind: "stopped"; key: string; index: number };
 
 const savedUsage = (name: string): UsageReading | undefined => {
   try {
@@ -131,18 +121,12 @@ function groupMessages(messages: Message[], streaming = false): RenderItem[] {
   let activity: Extract<RenderItem, { kind: "tools" }> | undefined;
   let waiting: number | null = null;
   let worked = false;
-  let turnStart = 0;
   let turnAt: number | undefined;
   let turnEnd: number | undefined;
   const finishTurn = () => {
     if (!activity) return;
     activity.start = turnAt;
     activity.end = turnEnd;
-    const from = items.indexOf(activity);
-    if (activity.notes.length && !items.slice(from + 1).some((it) => it.kind === "msg" && plainReply(it.m))) {
-      const last = activity.notes.pop()!;
-      items.push({ kind: "msg", m: last.m, i: last.i });
-    }
   };
   const closeTurn = () => {
     if (waiting !== null && worked && !messages[waiting].failed) items.push({ kind: "stopped", key: `s${waiting}`, index: waiting });
@@ -161,27 +145,25 @@ function groupMessages(messages: Message[], streaming = false): RenderItem[] {
     if (m.role === "user" && !m.peer) {
       finishTurn();
       steps = []; activity = undefined;
-      turnStart = items.length; turnAt = m.createdAt; turnEnd = m.createdAt;
+      turnAt = m.createdAt; turnEnd = m.createdAt;
     } else if (m.role === "user") { steps = []; activity = undefined; }
     else if (m.createdAt) turnEnd = m.createdAt;
     if (m.hidden) return;
     if (m.role === "tool" && !m.handoff) {
       if (!activity) {
-        activity = { kind: "tools", lines: steps, notes: [], key: `t${i}`, live: false };
+        activity = { kind: "tools", lines: steps, key: `t${i}`, live: false };
         items.push(activity);
       }
-      const act = activity;
-      for (let k = items.length - 1; k >= turnStart; k--) {
-        const it = items[k];
-        if (it.kind !== "msg" || !plainReply(it.m)) continue;
-        items.splice(k, 1);
-        act.notes.push({ m: it.m, i: it.i, after: steps.length });
-      }
-      act.notes.sort((a, b) => a.i - b.i);
       steps.push(...m.content.split("\n").filter(Boolean).map((l) => l.replace(/^▸\s*/, "")));
       return;
     }
     if (m.role === "assistant" && !m.content && !m.peer && !m.handoff) return;
+    if (activity && plainReply(m)) {
+      finishTurn();
+      activity = undefined;
+      steps = [];
+      turnAt = m.createdAt;
+    }
     const last = items[items.length - 1];
     if (plainReply(m) && last && last.kind === "msg" && plainReply(last.m)) {
       last.m = { ...last.m, createdAt: m.createdAt, content: [last.m.content, m.content].filter(Boolean).join("\n\n") };
@@ -477,6 +459,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     });
   };
   const runningTasks = tasks.filter(task => task.status === "running").length;
+  const researchers = tasks.filter(t => !t.backgroundTask && t.desc);
   const failedTasks = tasks.filter(task => task.status === "failed").length;
   const tasksOpen = !!activeId && tasks.length > 0 && !artifact && !browserPane && !selectedRoutine && !!taskPanels[activeId];
   const showTasks = (open: boolean) => {
@@ -3066,7 +3049,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 <span className={`h-1.5 w-1.5 rounded-full ${runningTasks ? "bg-indigo-500 motion-safe:animate-pulse" : "bg-red-500"}`} />
               )}
               Tasks
-              <span className="tabular-nums text-[var(--txt-dim)]">{tasks.length}</span>
+              {runningTasks > 0 && <span className="tabular-nums text-[var(--txt-dim)]">{runningTasks}</span>}
             </button>
           )}
           {settings.agentBrowser !== false && (
@@ -3163,7 +3146,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             <div className="max-w-3xl mx-auto px-5 py-5 space-y-4">
               {renderItems.map((item) =>
                 item.kind === "tools" ? (
-                  <ToolSteps key={item.key} lines={item.lines} notes={item.notes} live={item.live} start={item.start} end={item.end} />
+                  <ToolSteps key={item.key} lines={item.lines} live={item.live} start={item.start} end={item.end} />
                 ) : item.kind === "stopped" ? (
                   <p key={item.key} className="flex items-center gap-2 text-[0.8125rem] text-[var(--txt-dim)]">
                     Stopped before an answer arrived.
@@ -3316,6 +3299,20 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                     </div>
                   </div>
                 ))(item.m, item.i)
+              )}
+              {activeStreaming && !tasksOpen && researchers.some(t => t.status === "running") && (
+                <button type="button" aria-label="View agent progress" onClick={() => showTasks(true)}
+                  className="block w-full rounded-lg text-left text-[0.8125rem] leading-5 text-[var(--txt-dim)] hover:text-[var(--txt)]">
+                  <span role="status" className="block">
+                    {researchers.filter(t => t.status === "completed").length} of {researchers.length} agents finished
+                  </span>
+                  {researchers.filter(t => t.status === "running").slice(0, 3).map(t => (
+                    <span key={t.id} className="block truncate">
+                      {t.desc}{t.step && t.step !== "Working" && !/[|;\/]|^Bash:/.test(t.step) ? " · " + t.step : ""}
+                      {t.tools ? " · " + t.tools + (t.tools === 1 ? " step" : " steps") : ""}
+                    </span>
+                  ))}
+                </button>
               )}
               {active?.followUps?.map(m => {
                 const uncertain = m.uncertain || liveRun?.id !== m.runId;

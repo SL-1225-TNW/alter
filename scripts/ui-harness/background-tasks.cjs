@@ -65,7 +65,8 @@ const turn = [
     const box = page.getByLabel("Message Alter", { exact: true });
     await box.fill("Review keyboard navigation and run the tests.");
     await box.press("Enter");
-    await page.getByText("Review keyboard navigation", { exact: true }).first().waitFor();
+    await button("View agent progress").getByText(/focus checks/).waitFor();
+    assert.equal(await tasks.textContent(), "Tasks2");
     assert.equal(await pane.count(), 0);
     assert.equal(await tasks.getAttribute("aria-expanded"), "false");
     await tasks.click();
@@ -85,7 +86,7 @@ const turn = [
     assert(await pane.getByText("Reviewer · 4 tool calls").isVisible());
     await button("Clear failed tasks").click();
     assert.equal(await pane.getByText("Check the configuration").count(), 0);
-    assert.equal(await tasks.textContent(), "Tasks2");
+    assert.equal(await tasks.textContent(), "Tasks1");
     await button("Close background tasks").click();
     await pane.waitFor({ state: "hidden" });
     assert.equal(await button("Show task details").textContent(), "Check output");
@@ -121,7 +122,7 @@ const turn = [
     await tasks.click();
     await pane.waitFor();
     await button("Clear completed tasks").click();
-    assert.equal(await tasks.textContent(), "Tasks1");
+    assert.equal(await tasks.textContent(), "Tasks");
     await button("Remove Check output from list").click();
     await pane.waitFor({ state: "hidden" });
     assert.equal(await tasks.count(), 0);
@@ -135,7 +136,7 @@ const turn = [
     await page.getByText("Finished checking navigation.", { exact: true }).last().waitFor();
     await pane.getByText(/Stopped/).waitFor();
     await button("Clear completed tasks").click();
-    assert.equal(await tasks.textContent(), "Tasks2");
+    assert.equal(await tasks.textContent(), "Tasks");
     await button("Clear stopped tasks").click();
     await button("Clear failed tasks").click();
     await pane.waitFor({ state: "hidden" });

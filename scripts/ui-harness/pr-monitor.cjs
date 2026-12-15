@@ -61,6 +61,7 @@ const assert = require("node:assert/strict");
     await page.goto(server.resolvedUrls.local[0] + "?accepted");
     const chat = name => page.getByText(name, { exact: true }).first().click();
     await chat("Weekly report draft");
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("alter.settings")).activeConnectionId === "conn-cc");
     await box.fill("Review navigation.");
     await box.press("Enter");
     await button("Background tasks").waitFor();

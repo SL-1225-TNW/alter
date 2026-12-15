@@ -14,66 +14,70 @@ const assert = require("node:assert/strict");
   try {
     await server.listen();
     browser = await webkit.launch();
-    const page = await browser.newPage({ viewport: { width: 1360, height: 800 } });
-    page.setDefaultTimeout(6000);
     const errors = [];
-    page.on("pageerror", e => errors.push(e.message));
-    await page.route("**/@harness/boot.js", async route => {
-      const response = await route.fetch();
-      const body = (await response.text()).replace("const CHATS =", `
-        if (location.hash === "#codex") {
-          const settings = JSON.parse(localStorage.getItem("alter.settings"));
-          settings.connections.push({ id: "cx", baseUrl: "codex://local", model: "codex", name: "Codex", apiKey: "" });
-          localStorage.setItem("alter.settings", JSON.stringify(settings));
-          Object.assign(window.__HARNESS_CHATS__[1], { connectionId: "cx", model: "codex" });
-        }
-        const state = window.__HARNESS_FOLLOW_UP__ = {
-          runs: [], followUps: [],
-          followUp(args) {
-            this.followUps.push(args);
-            if (location.search === "?uncertain") throw new Error("Connection closed before confirmation.");
-            return location.search === "?accepted";
-          },
-        };
-        const gate = new Promise(resolve => { state.finish = resolve; });
-        const entry = (event, delay = 5) => [delay, JSON.stringify(event)];
-        const agent = status => ({ method: "item/completed", params: { item: {
-          type: "collabAgentToolCall", tool: "spawnAgent", prompt: "Review navigation",
-          agentsStates: { agent: { status } },
-        } } });
-        const answer = (itemId, delta) => entry({ method: "item/agentMessage/delta", params: { itemId, delta } });
-        const done = entry({ method: "turn/completed", params: { turn: { status: "completed" } } });
-        window.__HARNESS_REPLAY__ = {
-          codex_chat: [[
-            answer("a", "The initial scan is complete."),
-            entry(agent("running")),
-            entry(agent("completed"), gate),
-            answer("b", "Finished reviewing navigation."),
-            done,
-          ], [answer("c", "The sidebar looks good."), done]],
-          claude_code: [[
-            entry({ type: "assistant", message: { content: [{ type: "text", text: "The initial scan is complete." }] } }),
-            entry({ type: "system", subtype: "task_started", task_id: "agent", subagent_type: "Reviewer", description: "Review navigation" }),
-            entry({ type: "system", subtype: "task_notification", task_id: "agent", status: "completed", summary: "All checks passed" }, gate),
-            entry({ type: "result", result: "Finished reviewing navigation." }),
-          ], [
-            entry({ type: "result", result: "The sidebar looks good." }),
-          ]],
-        };
-        const CHATS =`);
-      await route.fulfill({ response, body });
-    });
-    const box = page.getByLabel("Message Alter", { exact: true });
-    const button = name => page.getByRole("button", { name, exact: true });
-    const user = page.locator('[data-chat-message="user"]');
-    const assistant = page.locator('[data-chat-message="assistant"]');
-    const followUp = "Also check the sidebar.";
     for (const provider of ["claude", "codex"]) for (const mode of ["accepted", "declined", "uncertain"]) {
+      const page = await browser.newPage({ viewport: { width: 1360, height: 800 } });
+      page.setDefaultTimeout(6000);
+      page.on("pageerror", e => errors.push(e.message));
+      await page.route("**/@harness/boot.js", async route => {
+        const response = await route.fetch();
+        const body = (await response.text()).replace("const CHATS =", `
+          if (location.hash === "#codex") {
+            const settings = JSON.parse(localStorage.getItem("alter.settings"));
+            settings.connections.push({ id: "cx", baseUrl: "codex://local", model: "codex", name: "Codex", apiKey: "" });
+            localStorage.setItem("alter.settings", JSON.stringify(settings));
+            Object.assign(window.__HARNESS_CHATS__[1], { connectionId: "cx", model: "codex" });
+          }
+          const state = window.__HARNESS_FOLLOW_UP__ = {
+            runs: [], followUps: [],
+            followUp(args) {
+              this.followUps.push(args);
+              if (location.search === "?uncertain") throw new Error("Connection closed before confirmation.");
+              return location.search === "?accepted";
+            },
+          };
+          const gate = new Promise(resolve => { state.finish = resolve; });
+          const entry = (event, delay = 5) => [delay, JSON.stringify(event)];
+          const agent = status => ({ method: "item/completed", params: { item: {
+            type: "collabAgentToolCall", tool: "spawnAgent", prompt: "Review navigation",
+            agentsStates: { agent: { status } },
+          } } });
+          const answer = (itemId, delta) => entry({ method: "item/agentMessage/delta", params: { itemId, delta } });
+          const done = entry({ method: "turn/completed", params: { turn: { status: "completed" } } });
+          window.__HARNESS_REPLAY__ = {
+            codex_chat: [[
+              answer("a", "The initial scan is complete."),
+              entry(agent("running")),
+              entry(agent("completed"), gate),
+              answer("b", "Finished reviewing navigation."),
+              done,
+            ], [answer("c", "The sidebar looks good."), done]],
+            claude_code: [[
+              entry({ type: "assistant", message: { content: [{ type: "text", text: "The initial scan is complete." }] } }),
+              entry({ type: "system", subtype: "task_started", task_id: "agent", subagent_type: "Reviewer", description: "Review navigation" }),
+              entry({ type: "system", subtype: "task_notification", task_id: "agent", status: "completed", summary: "All checks passed" }, gate),
+              entry({ type: "result", result: "Finished reviewing navigation." }),
+            ], [
+              entry({ type: "result", result: "The sidebar looks good." }),
+            ]],
+          };
+          const CHATS =`);
+        await route.fulfill({ response, body });
+      });
+      const box = page.getByLabel("Message Alter", { exact: true });
+      const button = name => page.getByRole("button", { name, exact: true });
+      const user = page.locator('[data-chat-message="user"]');
+      const assistant = page.locator('[data-chat-message="assistant"]');
+      const followUp = "Also check the sidebar.";
       const start = provider === "claude" ? "claude_code" : "codex_chat";
       await page.goto(server.resolvedUrls.local[0] + "?" + mode + "#" + provider);
       await page.getByText("Weekly report draft", { exact: true }).first().click();
+      await page.waitForFunction(id => JSON.parse(localStorage.getItem("alter.settings")).activeConnectionId === id, provider === "claude" ? "conn-cc" : "cx");
       await box.fill("Review navigation.");
       await box.press("Enter");
+      const tasks = button("Background tasks");
+      await tasks.waitFor();
+      if (await tasks.getAttribute("aria-expanded") !== "true") await tasks.click();
       await page.getByRole("complementary", { name: "Background tasks" }).getByText("Review navigation").waitFor();
       await box.fill(followUp);
       await button("Send while running").click();
@@ -99,15 +103,8 @@ const assert = require("node:assert/strict");
       if (mode === "declined") await assistant.getByText("The sidebar looks good.", { exact: true }).waitFor();
       await button("Send message").waitFor();
       const initial = "The initial scan is complete.";
-      if (mode === "accepted") {
-        assert.equal(await assistant.getByText(initial, { exact: true }).count(), 1);
-      } else {
-        assert.equal(await assistant.getByText(initial, { exact: true }).count(), 0);
-        for (const steps of await page.getByRole("button", { name: /^\d+ steps?$/ }).all()) {
-          if (await steps.getAttribute("aria-expanded") === "false") await steps.click();
-        }
-        assert.equal(await page.getByRole("listitem").filter({ hasText: initial }).count(), 1);
-      }
+      assert.equal(await assistant.getByText(initial, { exact: true }).count(), 1);
+      assert.equal(await page.getByRole("listitem").filter({ hasText: initial }).count(), 0);
       assert.equal(await page.getByText(initial, { exact: true }).count(), 1);
       if (mode !== "uncertain") assert.equal(await user.getByText(followUp, { exact: true }).count(), 1);
       else assert.equal(await page.getByText(followUp, { exact: true }).count(), 1);
@@ -118,6 +115,7 @@ const assert = require("node:assert/strict");
       if (mode === "declined") {
         assert.ok(await page.evaluate(text => window.__HARNESS_FOLLOW_UP__.runs[1].prompt.includes(text), followUp));
       }
+      await page.close();
       console.log(provider, "follow-up:", mode, "passed");
     }
     assert.deepEqual(errors, []);
