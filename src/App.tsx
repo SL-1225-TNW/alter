@@ -3143,7 +3143,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                   </button>
                 </div>
               )}
-            <div className="max-w-3xl mx-auto px-5 py-5 space-y-4">
+            <div className="chat-flow max-w-3xl mx-auto px-5 py-5">
               {renderItems.map((item) =>
                 item.kind === "tools" ? (
                   <ToolSteps key={item.key} lines={item.lines} live={item.live} start={item.start} end={item.end} />
@@ -3194,7 +3194,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                         </div>
                       )}
                       {(m.content || m.quote) && (
-                        <div className="ml-auto w-fit max-w-full rounded-xl bg-[var(--user-bubble)] px-4 py-2.5 text-sm leading-[1.5] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        <div className="ml-auto w-fit max-w-full rounded-xl bg-[var(--user-bubble)] px-4 py-2.5 text-[0.9375rem] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]">
                           {m.quote && (
                             <div className={`${m.content ? "mb-2 " : ""}line-clamp-3 border-l-2 border-[var(--bd)] pl-2.5 text-[0.8125rem] text-[var(--txt-dim)]`}>{m.quote}</div>
                           )}
@@ -3275,7 +3275,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                             Retry on Claude Code
                           </button>
                         )}
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 select-none">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 select-none">
                           <CopyIconButton text={m.content} />
                           <MessageTime at={m.createdAt} />
                           {extractArtifacts(m.content).map((a, k, blocks) => (

@@ -58,6 +58,10 @@ Cards appear in any mode when the model asks a question. In Chat only mode Alter
 
 If you are on another chat when a card appears, that chat is marked unread and Alter sends a notification.
 
+## Reading messages
+
+Questions and replies use the same text size and line spacing. Headings have extra space above them. Hovering shows actions and timestamps without shifting the next message.
+
 ## Quoted replies
 
 Select text in an answer to start a side chat. The reply preview fits on one line. Hover over it to read the full quote, or select **×** to remove it. If you remove the quote and leave the side chat empty, it disappears from the sidebar. A draft with a quote, text or files stays available while Alter is open.
