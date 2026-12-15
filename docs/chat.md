@@ -1,6 +1,6 @@
 # Chat
 
-Select the chat title to change its folder or project. On wider windows the header shows the working folder when it differs from the sidebar project or the sidebar is hidden. The globe button (**Browser**) opens the agent browser alongside the conversation. Drag the left edge of Browser or Preview to change its width. Each panel remembers its width. You can also focus the divider and use the arrow keys. Double-click it or press Enter to reset. A narrow split view folds away the sidebar until you close the panel. Export is in the command palette (⌘K on Mac).
+Chat rows align with the search box whether scrollbars float over the list or take up space. Select the chat title to change its folder or project. On wider windows the header shows the working folder when it differs from the sidebar project or the sidebar is hidden. The globe button (**Browser**) opens the agent browser alongside the conversation. Drag the left edge of Browser or Preview to change its width. Each panel remembers its width. You can also focus the divider and use the arrow keys. Double-click it or press Enter to reset. A narrow split view folds away the sidebar until you close the panel. Export is in the command palette (⌘K on Mac).
 
 The model name opens connection, model, reasoning and context details. Open it with Enter to focus the first selector, or click and use Tab to reach it. The **+** menu contains attachments and scheduling. Type `/` for commands or `@` for a Claude Code session.
 

@@ -94,6 +94,18 @@ export default function Sidebar({
   onToggleMute,
   onOpenRuns,
 }: Props) {
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const syncGutter = () => {
+      nav.style.paddingRight = `max(0px, calc(0.5rem - ${nav.offsetWidth - nav.clientWidth}px))`;
+    };
+    const observer = new ResizeObserver(syncGutter);
+    observer.observe(nav);
+    syncGutter();
+    return () => observer.disconnect();
+  }, []);
   const searchRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -503,7 +515,7 @@ export default function Sidebar({
         </div>
       </div>
 
-      <nav aria-label="Chats" className="flex-1 overflow-y-scroll pl-2 pb-4">
+      <nav ref={navRef} aria-label="Chats" className="flex-1 overflow-y-scroll pl-2 pb-4">
         {sections.filter((s) => s.key === "pinned").map(renderSection)}
         {!q && routineRows.length > 0 && (
           <div>
