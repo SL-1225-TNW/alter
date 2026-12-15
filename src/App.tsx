@@ -1108,13 +1108,14 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   // Turn a natural-language description into a routine (name + prompt + schedule)
   // via a one-shot completion on the active connection. Returns null if it isn't
   // a scheduling request.
-  const parseRoutine = async (description: string): Promise<Partial<Routine> | null> => {
+  const parseRoutine = async (description: string, connectionId?: string): Promise<Partial<Routine> | null> => {
     const conns = settings.connections ?? [];
-    const conn = conns.find((c) => c.id === settings.activeConnectionId);
+    const conn = conns.find((c) => c.id === (connectionId ?? settings.activeConnectionId));
+    if (connectionId !== undefined && !conn) return null;
     const baseUrl = conn?.baseUrl ?? settings.baseUrl;
     const apiKey = conn?.apiKey ?? settings.apiKey;
     if (isCodexUrl(baseUrl)) return null;
-    const model = settings.model || conn?.model;
+    const model = connectionId !== undefined ? conn?.model : settings.model || conn?.model;
     const system = [
       "You convert a natural-language routine request into JSON for a scheduler. Output ONLY a JSON object — no prose, no code fences.",
       'Shape: {"name": string, "prompt": string, "schedule": Schedule} where Schedule is one of:',

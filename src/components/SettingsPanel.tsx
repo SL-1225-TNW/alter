@@ -245,7 +245,7 @@ interface Props {
   routines: Routine[];
   onRoutinesChange: (r: Routine[]) => void;
   onRunRoutine: (r: Routine) => void;
-  parseRoutine: (description: string) => Promise<Partial<Routine> | null>;
+  parseRoutine: (description: string, connectionId: string) => Promise<Partial<Routine> | null>;
   onClose: () => void;
   tab: SettingsTab;
   setTab: (tab: SettingsTab) => void;

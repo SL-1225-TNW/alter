@@ -286,6 +286,20 @@ const assert = require("node:assert/strict");
     await page.getByPlaceholder("Summarize my open support tickets and flag").fill("Summarize tickets.");
     await runOn.click();
     await listbox.getByRole("option", { name: "Example API" }).click();
+    await page.evaluate(() => {
+      const bridge = window.__TAURI_INTERNALS__;
+      const invoke = bridge.invoke.bind(bridge);
+      bridge.invoke = async (cmd, args) => {
+        if (cmd !== "complete_once") return invoke(cmd, args);
+        window.scheduleProvider = [args.baseUrl, args.model];
+        return JSON.stringify({ name: "Digest", prompt: args.prompt, schedule: { kind: "interval", everyMinutes: 15 } });
+      };
+    });
+    await page.getByPlaceholder("every weekday").fill("Summarize my tickets every 15 minutes");
+    await button("Fill in").click();
+    await page.waitForFunction(() => document.querySelector('[placeholder="Daily ticket digest"]').value === "Digest");
+    assert.deepEqual(await page.evaluate(() => window.scheduleProvider), ["https://api.example.com/v1", "example-model"]);
+    await name.fill("Keep this draft");
     await interval.fill("2.5");
     assert.equal(await interval.inputValue(), "2.5");
     assert.ok(await button("Create routine").isDisabled());

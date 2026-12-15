@@ -13,7 +13,7 @@ interface Props {
   activeConnectionId?: string;
   onChange: (r: Routine[]) => void;
   onRunNow: (r: Routine) => void;
-  parseRoutine: (description: string) => Promise<Partial<Routine> | null>;
+  parseRoutine: (description: string, connectionId: string) => Promise<Partial<Routine> | null>;
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -94,14 +94,15 @@ export default function RoutinesPage({
     setCreating(true);
   };
 
-  const describeError = problemFor(activeConnectionId);
+  const problem = problemFor(draft.connectionId);
+  const selected = connections.find(c => c.id === draft.connectionId);
   const generate = async () => {
-    if (!desc.trim() || generating || describeError) return;
+    if (!desc.trim() || generating || problem || !selected) return;
     const request = ++generation.current;
     setGenerating(true);
     setGenError("");
     try {
-      const parsed = await parseRoutine(desc.trim());
+      const parsed = await parseRoutine(desc.trim(), selected.id);
       if (request !== generation.current) return;
       if (!parsed) {
         setGenError("Could not read a routine from that. Try naming the task and a time.");
@@ -137,7 +138,6 @@ export default function RoutinesPage({
     : draft.kind === "weekly" && !draft.days.length ? "Select at least one day." : "";
   const labels = routineLabels(routines);
   const nameTaken = routines.some((r) => r.id !== draft.id && r.name.trim().toLowerCase() === draft.name.trim().toLowerCase());
-  const problem = problemFor(draft.connectionId);
   const ready = !!draft.name.trim() && !!draft.prompt.trim() && !scheduleError && !problem && !generating;
   const save = () => {
     if (!ready) return;
@@ -213,7 +213,7 @@ export default function RoutinesPage({
         <SettingsBack label="Back to routines" onBack={() => setCreating(false)} />
         <SettingsHeading>{draft.id ? "Edit routine" : "New routine"}</SettingsHeading>
       </div>
-      <Row title="Describe it" desc={describeError ? "Fill in the fields below manually, or switch the default connection to Claude Code or an API to generate a schedule." : "Write it in plain words and Alter fills in the rest. You can still change every field below."}>
+      <Row title="Describe it" desc={problem || !selected ? "Choose Claude Code or an API under Run on to fill in the schedule." : `${selected.name} will turn your description into a schedule. You can edit it before saving.`}>
         <div className="flex gap-2">
           <input
             value={desc}
@@ -222,7 +222,7 @@ export default function RoutinesPage({
             placeholder="every weekday at 9am, summarize my open support tickets"
             className={`${field} min-w-0 flex-1`}
           />
-          <button onClick={generate} disabled={generating || !desc.trim() || !!describeError} className={action}>
+          <button onClick={generate} disabled={generating || !desc.trim() || !!problem || !selected} className={action}>
             {generating ? "Filling in…" : "Fill in"}
           </button>
         </div>
@@ -292,7 +292,7 @@ export default function RoutinesPage({
           desc={problem || "The connection each run uses."}
           control={
             <SelectField title="Run on" value={draft.connectionId} className="w-48 min-[920px]:w-72"
-              onChange={connectionId => setDraft({ ...draft, connectionId })}
+              onChange={connectionId => { invalidateGeneration(); setGenError(""); setDraft({ ...draft, connectionId }); }}
               options={[
                 ...(!connections.some(c => c.id === draft.connectionId)
                   ? [{ value: draft.connectionId, label: "Connection unavailable", disabled: true }] : []),
