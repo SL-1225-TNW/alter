@@ -36,7 +36,7 @@ The composer has a mode menu. It is a global setting and applies to the next tur
 
 | Mode | HTTP connections | Claude Code | Codex |
 | --- | --- | --- | --- |
-| Auto | File, web and browser tools run freely | `--permission-mode bypassPermissions`, no cards | approval `never`, full access |
+| Auto | File, web and browser tools run freely | `--permission-mode bypassPermissions`. Claude can still request approval. Alter shows the command and highlights common file deletion commands. Profiling instructions ask for fresh output folders to avoid unnecessary cleanup | approval `never`, full access |
 | Ask first | Tools run, writes confirm | `--permission-mode default`, every command or edit shows a permission card | approval `untrusted`, workspace write |
 | Plan | No actions | `--permission-mode plan` | read only |
 | Chat only | No tools | No tools | read only |

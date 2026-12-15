@@ -85,12 +85,25 @@ const plain = "min-h-8 rounded-md border border-[var(--bd)] px-2.5 py-1 text-[0.
 
 function Permission({ ask, onAnswer }: { ask: ToolAsk; onAnswer: (a: Answer) => void }) {
   const d = describe(ask);
+  const command = ask.tool === "Bash" ? d.detail : "";
+  const purpose = str(ask.input.description).trim() || ask.description?.trim();
+  const deletes = /(?:^|[\s;&|(/])rm\s/.test(command);
+  const profiling = /(?:^|\s)--cpu-prof(?:\s|$)/.test(command);
   const edits = ["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(ask.tool);
   const diff = editDiff(ask);
   const rules = ask.suggestions.filter((s) => RULE_LABEL[str(s.type)] && (edits || s.type !== "setMode")).slice(0, 2);
   return (
     <>
-      <p className="text-sm text-[var(--txt)]">{d.title}</p>
+      <p className="text-sm text-[var(--txt)]">{deletes ? "Allow a command that can delete files?" : d.title}</p>
+      {command && purpose && !command.startsWith(purpose.replace(/…$/, "")) && (
+        <p className="mt-1 break-words text-sm text-[var(--txt-dim)]">{purpose}</p>
+      )}
+      {deletes && (
+        <p className="mt-1 text-sm text-[var(--txt-dim)]">
+          {profiling ? "This measures where the program spends time. It also tries to delete files." : "This command tries to remove files."}
+          {/\/\*/.test(command) && " The * can select multiple files for deletion."}
+        </p>
+      )}
       {d.detail && (
         <pre
           className={`mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--bg)] px-2 py-1.5 text-[0.8125rem] text-[var(--txt-dim)] ${
@@ -101,7 +114,7 @@ function Permission({ ask, onAnswer }: { ask: ToolAsk; onAnswer: (a: Answer) => 
         </pre>
       )}
       {diff && diff.length > 0 && <Diff lines={diff} />}
-      {(ask.tool === "Bash" || ask.engine === "local") && ask.description && <p className="mt-1 text-xs text-[var(--txt-faint)]">{ask.description}</p>}
+      {!command && ask.engine === "local" && ask.description && <p className="mt-1 text-xs text-[var(--txt-faint)]">{ask.description}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <button className={primary} onClick={() => onAnswer({ behavior: "allow", updatedInput: ask.input })}>
           Allow once

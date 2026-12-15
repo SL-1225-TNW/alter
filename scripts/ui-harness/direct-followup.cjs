@@ -53,6 +53,8 @@ const assert = require("node:assert/strict");
               done,
             ], [answer("c", "The sidebar looks good."), done]],
             claude_code: [[
+              entry({ type: "control_request", request_id: "profile", request: { subtype: "can_use_tool", tool_name: "Bash",
+                input: { command: "rm -f $P/*; node --cpu-prof build.js", description: "Measure the build time" } } }),
               entry({ type: "assistant", message: { content: [{ type: "text", text: "The initial scan is complete." }] } }),
               entry({ type: "system", subtype: "task_started", task_id: "agent", subagent_type: "Reviewer", description: "Review navigation" }),
               entry({ type: "system", subtype: "task_notification", task_id: "agent", status: "completed", summary: "All checks passed" }, gate),
@@ -75,6 +77,11 @@ const assert = require("node:assert/strict");
       await page.waitForFunction(id => JSON.parse(localStorage.getItem("alter.settings")).activeConnectionId === id, provider === "claude" ? "conn-cc" : "cx");
       await box.fill("Review navigation.");
       await box.press("Enter");
+      if (provider === "claude") {
+        await page.getByText("Measure the build time", { exact: true }).waitFor();
+        await page.getByText(/can select multiple files for deletion/).waitFor();
+        await button("Deny").click();
+      }
       const tasks = button("Background tasks");
       await tasks.waitFor();
       if (await tasks.getAttribute("aria-expanded") !== "true") await tasks.click();
