@@ -1184,6 +1184,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
 
   const send = async (opts?: {
     text?: string;
+    retry?: boolean;
     quote?: string;
     hidden?: boolean;
     onPeerReply?: (reply: Message) => void;
@@ -1209,7 +1210,13 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       ? { ...current, activeConnectionId: saved.id, baseUrl: saved.baseUrl, apiKey: saved.apiKey, model: routine?.model || saved.model }
       : current;
     if (opts?.text === undefined && readingFiles) return;
-    const typed = (opts?.text ?? input).trim();
+    const raw = (opts?.text ?? input).trim();
+    const command = (opts?.text === undefined && !active?.peer) || opts?.retry
+      ? raw.match(/^\/([\w-]+)(?:\s+([\s\S]*))?$/) : null;
+    const skill = command && skills[commands.indexOf(command[1].toLowerCase())];
+    const typed = skill
+      ? `Use the "${skill.name}" skill. Follow these instructions exactly:\n\n${skill.instructions}\n\nRequest: ${command[2]?.trim() || "(no details given — ask if you need them)"}`
+      : raw;
     if (opts?.text === undefined && typed.toLowerCase() === "/usage") {
       setInput("");
       setSlashIdx(0);
@@ -1218,7 +1225,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     }
     const q = opts?.text === undefined ? quote : opts.quote;
     const text = q ? `> ${q.replace(/\n/g, "\n> ")}\n\n${typed}` : typed;
-    const shown = opts?.display ?? typed;
+    const display = skill ? raw : opts?.display;
+    const shown = display ?? typed;
     const atts = opts?.attachments ?? (opts?.text !== undefined ? [] : attachments);
     if (!typed && atts.length === 0) return;
     if (opts?.text === undefined && /^\/bridge(?:\s|$)/i.test(typed)) {
@@ -1276,29 +1284,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       });
     }
 
-    // "/skill args" runs one of Alter's saved skills: its instructions ride along,
-    // the bubble shows what was typed. Claude Code's own skills pass through as-is.
-    if (opts?.text === undefined) {
-      const m = text.match(/^\/([\w-]+)\s*([\s\S]*)$/);
-      const skill = m && skills[commands.indexOf(m[1].toLowerCase())];
-      if (skill) {
-        setInput("");
-        setAttachments([]);
-        const request = m[2].trim();
-        return send({
-          text:
-            `Use the "${skill.name}" skill. Follow these instructions exactly:\n\n${skill.instructions}` +
-            `\n\nRequest: ${request || "(no details given — ask if you need them)"}`,
-          display: text,
-          attachments: atts,
-          forceNew: opts?.forceNew,
-        });
-      }
-    }
-
     // Create a routine from natural language: an explicit "/routine …", or a
     // schedule-shaped message (confirmed before it turns into a routine).
-    if (!opts?.text && !atts.length) {
+    if (!skill && !opts?.text && !atts.length) {
       const slash = /^\/routine\b/i.test(text);
       const scheduley =
         /\b(every|each|daily|weekly|hourly|remind me|schedule|routine)\b/i.test(text) &&
@@ -1346,14 +1334,14 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           const sent = await invoke<boolean>(liveRun.provider + "_follow_up", { convId: targetId, runId, text, followUpId });
           if (sent === false) updateConversation(targetId, c => c.followUps?.some(m => m.id === followUpId) ? {
             ...c, followUps: c.followUps.filter(m => m.id !== followUpId),
-            queue: [...(c.queue ?? []), { text: typed, quote: q ?? undefined }],
+            queue: [...(c.queue ?? []), { text: typed, quote: q ?? undefined, display }],
           } : c);
         } catch {
           updateConversation(targetId, c => ({ ...c, followUps: c.followUps?.map(m => m.id === followUpId ? { ...m, uncertain: true } : m) }));
         }
         return;
       }
-      updateConversation(targetId, (c) => ({ ...c, queue: [...(c.queue ?? []), { text: typed, quote: q ?? undefined, display: opts?.display, attachments: atts }] }));
+      updateConversation(targetId, (c) => ({ ...c, queue: [...(c.queue ?? []), { text: typed, quote: q ?? undefined, display, attachments: atts }] }));
       if (opts?.text === undefined) {
         setInput("");
         setAttachments([]);
@@ -2216,7 +2204,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       return;
     }
     const before = active.messages.slice(0, idx);
-    void send({ text: m.content, quote: m.quote, attachments: m.attachments, targetConvId: active.id, historyOverride: before });
+    void send({ text: m.content, retry: true, quote: m.quote, attachments: m.attachments, targetConvId: active.id, historyOverride: before });
   };
   const editMessage = (idx: number) => {
     if (!active || activeStreaming) return;
