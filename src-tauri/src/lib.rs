@@ -858,39 +858,64 @@ async fn pr_meta(refs: Vec<String>) -> Vec<serde_json::Value> {
             }
             let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
             let (mut pass, mut fail, mut pend) = (0, 0, 0);
+            let mut events = Vec::new();
             if let Some(checks) = v["statusCheckRollup"].as_array() {
                 for c in checks {
                     let verdict = c["conclusion"].as_str().or_else(|| c["state"].as_str()).unwrap_or("");
                     match verdict {
                         "SUCCESS" | "NEUTRAL" | "SKIPPED" => pass += 1,
-                        "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" => fail += 1,
+                        "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" => {
+                            fail += 1;
+                            events.push(serde_json::json!([
+                                "check", v["headRefOid"], c["name"], c["context"],
+                                c["detailsUrl"], c["targetUrl"], c["completedAt"], c["createdAt"], verdict
+                            ]).to_string());
+                        },
                         _ => pend += 1,
                     }
                 }
             }
-            // Unresolved review threads: the count that decides whether the chip
-            // offers a fix. GraphQL is the only place they are exposed.
             let mut threads = 0;
+            let mut feedback_ok = false;
             let (owner, name) = repo.split_once('/').unwrap_or(("", ""));
-            if let Ok(t) = Command::new("gh")
-                .args([
-                    "api",
-                    "graphql",
-                    "-F",
-                    &format!("o={owner}"),
-                    "-F",
-                    &format!("r={name}"),
-                    "-F",
-                    &format!("n={num}"),
-                    "-f",
-                    "query=query($o:String!,$r:String!,$n:Int!){ repository(owner:$o,name:$r){ pullRequest(number:$n){ reviewThreads(first:100){ nodes{ isResolved isOutdated } } } } }",
-                    "--jq",
-                    "[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false and .isOutdated == false)] | length",
-                ])
-                .output()
-            {
-                if t.status.success() {
-                    threads = String::from_utf8_lossy(&t.stdout).trim().parse::<u32>().unwrap_or(0);
+            if v["state"] == "OPEN" {
+                if let Ok(t) = Command::new("gh")
+                    .args([
+                        "api", "graphql", "-F", &format!("o={owner}"), "-F", &format!("r={name}"),
+                        "-F", &format!("n={num}"), "-f",
+                        "query=query($o:String!,$r:String!,$n:Int!){ repository(owner:$o,name:$r){ pullRequest(number:$n){
+                          comments(last:100){nodes{id updatedAt viewerDidAuthor}}
+                          reviews(last:100){nodes{id updatedAt viewerDidAuthor state bodyText}}
+                          reviewThreads(last:100){nodes{isResolved isOutdated comments(last:1){nodes{id updatedAt viewerDidAuthor}}}}
+                        } } }",
+                    ])
+                    .output()
+                {
+                    if t.status.success() {
+                        if let Ok(result) = serde_json::from_slice::<serde_json::Value>(&t.stdout) {
+                            let pr = &result["data"]["repository"]["pullRequest"];
+                            feedback_ok = pr.is_object() && result["errors"].is_null();
+                            let mut record = |c: &serde_json::Value| {
+                                if c["viewerDidAuthor"] == false && c["id"].is_string() {
+                                    events.push(format!("{}:{}", c["id"], c["updatedAt"]));
+                                }
+                            };
+                            for c in pr["comments"]["nodes"].as_array().into_iter().flatten() {
+                                record(c);
+                            }
+                            for c in pr["reviews"]["nodes"].as_array().into_iter().flatten() {
+                                if c["state"] == "CHANGES_REQUESTED" || (c["state"] == "COMMENTED" && !c["bodyText"].as_str().unwrap_or("").trim().is_empty()) {
+                                    record(c);
+                                }
+                            }
+                            for thread in pr["reviewThreads"]["nodes"].as_array().into_iter().flatten() {
+                                if thread["isResolved"] == false && thread["isOutdated"] == false {
+                                    threads += 1;
+                                    record(&thread["comments"]["nodes"][0]);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             let ci = if fail > 0 {
@@ -919,6 +944,8 @@ async fn pr_meta(refs: Vec<String>) -> Vec<serde_json::Value> {
                 "ciPassed": pass,
                 "ciTotal": pass + fail + pend,
                 "threads": threads,
+                "events": events,
+                "feedbackOk": feedback_ok,
             }))
         })
         .collect()

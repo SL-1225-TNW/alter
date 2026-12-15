@@ -43,7 +43,7 @@ export interface PlanItem {
 export interface Conversation {
   bridge?: { room: string; other: string };
   followUps?: { id: string; runId: string; text: string; quote?: string; createdAt: number; uncertain?: boolean }[];
-  queue?: { text: string; quote?: string; display?: string; attachments?: Attachment[] }[];
+  queue?: { autoFixPr?: string; text: string; quote?: string; display?: string; attachments?: Attachment[] }[];
   id: string;
   title: string;
   messages: Message[];
