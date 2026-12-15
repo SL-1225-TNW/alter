@@ -484,6 +484,8 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const [now, setNow] = useState(Date.now());
   const dragDepth = useRef(0);
   const [preview, setPreview] = useState<string | null>(null);
+  const [pickerDismissed, setPickerDismissed] = useState(false);
+  useLayoutEffect(() => setPickerDismissed(false), [input, draftKey]);
   const [slashIdx, setSlashIdx] = useState(0);
   const [slashCaret, setSlashCaret] = useState<number | null>(null);
   const [peers, setPeers] = useState<Peer[]>([]);
@@ -2685,7 +2687,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
 
   // "@" lists the Claude Code sessions running on this Mac; picking one binds
   // the chat to it, so what you type next goes to that session.
-  const showPeers = input.startsWith("@") && !input.includes("\n");
+  const showPeers = !pickerDismissed && input.startsWith("@") && !input.includes("\n");
   useEffect(() => {
     if (!showPeers) return;
     void invoke<Peer[]>("peers_list").then(setPeers).catch(() => setPeers([]));
@@ -2856,7 +2858,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const caret = Math.min(slashCaret ?? input.length, input.length);
   const slash = /(?:^|\s)(\/[\w.:-]*)$/.exec(input.slice(0, caret))?.[1];
   const slashStart = caret - (slash?.length ?? 0);
-  const slashMatches = slash && (caret === input.length || /\s/.test(input[caret]))
+  const slashMatches = !pickerDismissed && slash && (caret === input.length || /\s/.test(input[caret]))
     ? slashCommands.filter(c => ((!slashStart && caret === input.length) || c.skill) && c.cmd.toLowerCase().startsWith(slash.toLowerCase()))
     : [];
   const runSlash = (c: (typeof slashCommands)[number]) => {
@@ -3869,6 +3871,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 onPaste={handlePaste}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  if (e.key === "Enter" && e.shiftKey) return;
                   if (showPeers) {
                     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                       e.preventDefault();
@@ -3883,7 +3886,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                     }
                     if (e.key === "Escape") {
                       e.preventDefault();
-                      setInput("");
+                      setPickerDismissed(true);
                       return;
                     }
                   }
@@ -3910,9 +3913,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                     }
                     if (e.key === "Escape") {
                       e.preventDefault();
-                      setInput(input.slice(0, slashStart) + input.slice(caret));
-                      setSlashCaret(slashStart);
-                      pendingCaret.current = slashStart;
+                      setPickerDismissed(true);
                       return;
                     }
                   }

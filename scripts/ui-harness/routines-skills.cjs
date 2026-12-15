@@ -121,7 +121,16 @@ const assert = require("node:assert/strict");
     assert.equal(await box.evaluate(el => el.selectionStart), 8);
     await exact("/daily-notes").waitFor();
     await box.press("Escape");
-    assert.equal(await box.inputValue(), "draft  more");
+    assert.equal(await box.inputValue(), "draft /d more");
+    assert.equal(await box.evaluate(el => el.selectionStart), 8);
+    assert.equal(await exact("/daily-notes").count(), 0);
+    await box.fill("/usage");
+    await page.getByRole("button", {name: /^\/usage /}).waitFor();
+    await box.press("Shift+Enter");
+    assert.equal(await box.inputValue(), "/usage\n");
+    await box.fill("@team");
+    await box.press("Escape");
+    assert.equal(await box.inputValue(), "@team");
     for (const text of ["see https://example.com/d", "see /tmp/d", "draft /clear"]) {
       await box.fill(text);
       assert.equal(await exact("/daily-notes").count(), 0);
