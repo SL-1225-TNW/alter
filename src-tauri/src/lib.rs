@@ -255,6 +255,7 @@ struct ImageAttachment {
 }
 
 struct ClaudeProc {
+    session_id: Option<String>,
     model: String,
     cwd: String,
     effort: String,
@@ -265,6 +266,10 @@ struct ClaudeProc {
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,
     rx: tokio::sync::mpsc::UnboundedReceiver<String>,
+}
+
+fn same_claude_session(requested: Option<&str>, running: Option<&str>) -> bool {
+    requested.is_some_and(|id| !id.is_empty() && Some(id) == running)
 }
 
 async fn close_claude(slot: &mut Option<ClaudeProc>) {
@@ -1814,10 +1819,12 @@ struct ClaudeDelivery {
 
 #[derive(Default)]
 struct ClaudeTurn {
+    session_id: Option<String>,
     initial_uuid: Option<String>,
     delivered: HashSet<String>,
     pending: Option<ClaudeDelivery>,
     background: HashSet<String>,
+    finished: HashSet<String>,
     unnamed: usize,
     result_seen: bool,
     awaiting: HashSet<String>,
@@ -1879,15 +1886,38 @@ impl ClaudeTurn {
         self.pending.is_none() && self.result_seen && self.background.is_empty() && self.unnamed == 0 && self.awaiting.is_empty()
     }
 
+    fn terminal(status: &serde_json::Value) -> bool {
+        matches!(status.as_str(), Some("completed" | "failed" | "error" | "killed" | "stopped" | "cancelled" | "canceled"))
+    }
+
+    fn finish_task(&mut self, id: &str) {
+        self.background.remove(id);
+        self.finished.insert(id.to_string());
+    }
+
     fn event(&mut self, line: &str) -> bool {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return false };
         let kind = v["type"].as_str().unwrap_or_default();
         let subtype = v["subtype"].as_str().unwrap_or_default();
         let task_id = v["task_id"].as_str();
+        if kind == "result" || (kind == "system" && subtype == "init") {
+            if let Some(id) = v["session_id"].as_str() {
+                self.session_id = Some(id.to_owned());
+            }
+        }
         match (kind, subtype) {
             ("result", _) => {
                 self.awaiting.clear();
-                if self.initial_uuid.is_some() && v["is_error"] != true {
+                let limit = v["result"].as_str().is_some_and(|message| {
+                    let Some((name, reset)) = message.trim().split_once(" · resets ") else { return false };
+                    matches!(name, "You've hit your 5-hour limit" | "You've hit your weekly limit" | "You've hit your session limit" | "You've hit your usage limit")
+                        && !reset.is_empty() && !reset.contains('\n')
+                });
+                if limit || v["is_error"] == true || subtype.starts_with("error") {
+                    self.result_seen = false;
+                    return true;
+                }
+                if self.initial_uuid.is_some() {
                     return false;
                 }
                 if let Some(pending) = self.pending.as_mut() {
@@ -1895,16 +1925,16 @@ impl ClaudeTurn {
                     return false;
                 }
                 self.result_seen = true;
-                return self.settled() || v["is_error"] == true || subtype.starts_with("error");
+                return self.settled();
             }
             ("system", "task_started" | "task_progress") if v["task_type"] == "local_agent" || v["subagent_type"].is_string() => {
-                if let Some(id) = task_id {
+                if let Some(id) = task_id.filter(|id| !self.finished.contains(*id)) {
                     self.background.insert(id.to_string());
                 }
             }
-            ("system", "task_updated") if matches!(v["patch"]["status"].as_str(), Some("completed" | "failed" | "stopped" | "cancelled")) => {
+            ("system", "task_updated") if Self::terminal(&v["patch"]["status"]) => {
                 if let Some(id) = task_id {
-                    self.background.remove(id);
+                    self.finish_task(id);
                 }
             }
             ("system", "background_tasks_changed") => {
@@ -1912,8 +1942,15 @@ impl ClaudeTurn {
                     self.background.clear();
                     self.unnamed = 0;
                     for task in tasks {
-                        if let Some(id) = task.as_str().or_else(|| task["id"].as_str()).or_else(|| task["task_id"].as_str()) {
-                            self.background.insert(id.to_string());
+                        let id = task.as_str().or_else(|| task["id"].as_str()).or_else(|| task["task_id"].as_str());
+                        if Self::terminal(&task["status"]) {
+                            if let Some(id) = id {
+                                self.finish_task(id);
+                            }
+                        } else if let Some(id) = id {
+                            if !self.finished.contains(id) {
+                                self.background.insert(id.to_string());
+                            }
                         } else {
                             self.unnamed += 1;
                         }
@@ -1922,7 +1959,7 @@ impl ClaudeTurn {
             }
             ("system", "task_notification") => {
                 if let Some(id) = task_id {
-                    self.background.remove(id);
+                    self.finish_task(id);
                 }
             }
             ("control_request", _) if v["request"]["subtype"] == "can_use_tool" => {
@@ -1978,6 +2015,32 @@ mod local_turn_tests {
     const FIRST: &str = r#"{"type":"system","subtype":"task_notification","task_id":"a"}"#;
     const SECOND: &str = r#"{"type":"system","subtype":"task_notification","task_id":"b"}"#;
     const RESULT: &str = r#"{"type": "result", "subtype": "success"}"#;
+
+    #[test]
+    fn stop_before_start_survives_initialization_and_does_not_cancel_the_next_turn() {
+        let state = ChatCancel::default();
+        state.request("first");
+        assert!(LocalTurnCancel::new(&state, "chat", "first").stopped());
+        assert!(!state.is_cancelled("first"));
+        let next = LocalTurnCancel::new(&state, "chat", "second");
+        state.request("first");
+        assert!(!next.stopped());
+        state.request("second");
+        assert!(next.stopped());
+    }
+
+    #[test]
+    fn compacted_chats_cannot_reuse_a_warm_claude_session() {
+        let mut turn = ClaudeTurn::default();
+        assert!(!same_claude_session(None, None));
+        assert!(!same_claude_session(Some(""), Some("")));
+        assert!(!turn.event(r#"{"type":"system","subtype":"init","session_id":"old"}"#));
+        assert!(turn.event(RESULT));
+        let running = turn.session_id.as_deref();
+        assert!(same_claude_session(Some("old"), running));
+        assert!(!same_claude_session(Some("another"), running));
+        assert!(!same_claude_session(None, running));
+    }
 
     #[test]
     fn a_turn_that_ends_before_the_prompt_is_picked_up_does_not_finish_the_prompt() {
@@ -2059,6 +2122,48 @@ mod local_turn_tests {
         assert!(!turn.event(r#"{"type":"system","subtype":"task_updated","task_id":"b","patch":{"status":"completed"}}"#));
         assert!(!turn.event(SECOND));
         assert!(turn.event(RESULT));
+    }
+
+    #[test]
+    fn claude_terminal_updates_survive_late_progress_and_snapshots() {
+        for status in ["completed", "failed", "error", "killed", "stopped", "cancelled", "canceled"] {
+            let mut turn = ClaudeTurn::default();
+            assert!(!turn.event(ACTIVE));
+            let update = serde_json::json!({"type":"system","subtype":"task_updated","task_id":"a","patch":{"status":status}});
+            assert!(!turn.event(&update.to_string()));
+            assert!(!turn.event(r#"{"type":"system","subtype":"task_progress","task_type":"local_agent","task_id":"a"}"#));
+            assert!(!turn.event(ACTIVE));
+            assert!(!turn.event(RESULT));
+            assert!(!turn.event(SECOND));
+            assert!(turn.settled(), "{status}");
+            assert!(!turn.event(ACTIVE));
+            assert!(turn.settled());
+        }
+    }
+
+    #[test]
+    fn claude_snapshots_count_only_unfinished_tasks() {
+        let mut turn = ClaudeTurn::default();
+        assert!(!turn.event(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"status":"failed"},{"id":"a","status":"completed"},"b"]}"#));
+        assert!(!turn.event(RESULT));
+        assert!(!turn.event(SECOND));
+        assert!(turn.settled());
+    }
+
+    #[test]
+    fn claude_error_ends_the_turn_even_before_a_replay() {
+        let mut turn = ClaudeTurn { initial_uuid: Some("prompt".into()), ..ClaudeTurn::default() };
+        assert!(turn.event(r#"{"type":"result","subtype":"error_during_execution"}"#));
+        assert!(!turn.can_reuse(false, false));
+        let pending = ClaudeDelivery { uuid: "u".into(), id: "id".into(), text: "next".into(), result_at: None };
+        let mut turn = ClaudeTurn { pending: Some(pending), ..ClaudeTurn::default() };
+        assert!(!turn.event(ACTIVE));
+        assert!(turn.event(r#"{"type":"result","is_error":true,"result":"Usage limit reached"}"#));
+        let mut turn = ClaudeTurn::default();
+        assert!(!turn.event(ACTIVE));
+        assert!(!turn.event(r#"{"type":"result","result":"The notice says You've hit your 5-hour limit · resets 3pm"}"#));
+        assert!(turn.event(r#"{"type":"result","result":"You've hit your 5-hour limit · resets 3:20pm (Asia/Calcutta)"}"#));
+        assert!(!turn.can_reuse(false, false));
     }
 
     #[test]
@@ -2190,7 +2295,8 @@ async fn claude_code(
     let reuse = match guard.as_mut() {
         Some(p) => {
             let alive = matches!(p.child.try_wait(), Ok(None));
-            alive && p.rx.is_empty() && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key
+            alive && p.rx.is_empty() && same_claude_session(session_id.as_deref(), p.session_id.as_deref())
+                && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key
         }
         None => false,
     };
@@ -2270,6 +2376,7 @@ async fn claude_code(
             }
         });
         *guard = Some(ClaudeProc {
+            session_id: session_id.clone(),
             model: model.clone(),
             cwd: cwd.clone(),
             effort: effort.clone(),
@@ -2412,6 +2519,8 @@ async fn claude_code(
     if let Some(p) = guard.as_mut() {
         if !turn.can_reuse(interrupted_at.is_some(), !p.rx.is_empty()) {
             close_claude(&mut guard).await;
+        } else if let Some(id) = turn.session_id {
+            p.session_id = Some(id);
         }
     }
     finish_local_stream(&on_chunk)
@@ -3065,6 +3174,7 @@ mod command_tests {
         let state = ClaudeState::default();
         let slot = state.slot("helper").await;
         *slot.lock().await = Some(ClaudeProc {
+            session_id: None,
             stdin: child.stdin.take().unwrap(),
             child,
             rx: tokio::sync::mpsc::unbounded_channel().1,
