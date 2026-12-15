@@ -235,6 +235,8 @@ When a reply mentions the path of an image (`png jpg jpeg gif webp svg`) or a vi
 
 ## PR chips
 
+Click **×** to hide a pull request immediately in this chat. The remaining rows and count update even while GitHub is loading. The pull request stays open on GitHub if it was open before.
+
 A PR a chat opened shows as a chip above the composer with its checks and open review threads. **Auto-fix CI & address comments** sends the fix request into that same chat, so the agent keeps everything it knew when it made the PR. If the chat is busy, the request waits in its queue. It runs once per head commit, so its own push does not trigger it again. The chips are checked every 45 seconds while that chat is open.
 
 ## Tools for HTTP models

@@ -132,9 +132,11 @@ export default function PrChips({
     return () => window.removeEventListener("click", close);
   }, [open]);
 
-  if (!metas.length) return null;
-  const visible = expanded ? metas : metas.slice(-2);
-  const hidden = metas.length - visible.length;
+  const activeKeys = new Set(keys);
+  const current = metas.filter((p) => activeKeys.has(p.key));
+  if (!current.length) return null;
+  const visible = expanded ? current : current.slice(-2);
+  const hidden = current.length - visible.length;
 
   return (
     <div className="mb-2 flex flex-col gap-1.5">
@@ -265,7 +267,7 @@ export default function PrChips({
           </div>
         );
       })}
-      {(hidden > 0 || expanded) && (
+      {current.length > 2 && (
         <button
           onClick={() => setExpanded(!expanded)}
           className="w-fit text-[0.8125rem] text-[var(--txt-faint)] hover:text-[var(--txt)]"
