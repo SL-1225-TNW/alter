@@ -485,6 +485,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const dragDepth = useRef(0);
   const [preview, setPreview] = useState<string | null>(null);
   const [slashIdx, setSlashIdx] = useState(0);
+  const [slashCaret, setSlashCaret] = useState<number | null>(null);
   const [peers, setPeers] = useState<Peer[]>([]);
   const [peerIdx, setPeerIdx] = useState(0);
   const [showPalette, setShowPalette] = useState(false);
@@ -2598,7 +2599,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     ...skills.map((s, i) => ({
       cmd: "/" + commands[i],
       desc: (s.description || "Skill").slice(0, 90),
-      run: () => setInput("/" + commands[i] + " "),
+      skill: true,
     })),
     ...(claudeCodeActive
       ? claudeSkills
@@ -2606,10 +2607,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           .map((cs) => ({
             cmd: "/" + cs.name,
             desc: (cs.description || "Claude Code skill").slice(0, 90),
-            run: () => setInput("/" + cs.name + " "),
+            skill: true,
           }))
       : []),
-  ] as { cmd: string; desc: string; run: () => void; frappe?: boolean }[]).filter((c) => !c.frappe || settings.frappeTools);
+  ] as { cmd: string; desc: string; run?: () => void; skill?: boolean; frappe?: boolean }[]).filter((c) => !c.frappe || settings.frappeTools);
   // Selecting a passage of an answer offers Reply, which quotes it into the next
   // message, and Start a side chat, which opens a fresh chat carrying the quote.
   useEffect(() => {
@@ -2815,14 +2816,33 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   }, [conversations, streamingIds, autoBusy]);
   const nextHint = active && !input && !activeStreaming && !dictating ? nextHints[active.id] ?? "" : "";
   useLayoutEffect(resizeComposer, [resizeComposer, input, dictating, nextHint]);
-  const showSlash = input.startsWith("/") && !input.includes(" ") && !input.includes("\n");
-  const slashMatches = showSlash
-    ? slashCommands.filter((c) => c.cmd.startsWith(input.toLowerCase()))
+  const pendingCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return;
+    composerRef.current?.focus();
+    composerRef.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
+    pendingCaret.current = null;
+  }, [input]);
+  const caret = Math.min(slashCaret ?? input.length, input.length);
+  const slash = /(?:^|\s)(\/[\w.:-]*)$/.exec(input.slice(0, caret))?.[1];
+  const slashStart = caret - (slash?.length ?? 0);
+  const slashMatches = slash && (caret === input.length || /\s/.test(input[caret]))
+    ? slashCommands.filter(c => ((!slashStart && caret === input.length) || c.skill) && c.cmd.toLowerCase().startsWith(slash.toLowerCase()))
     : [];
   const runSlash = (c: (typeof slashCommands)[number]) => {
-    setInput("");
     setSlashIdx(0);
-    c.run();
+    if (c.skill) {
+      const before = input.slice(0, slashStart);
+      const after = input.slice(caret);
+      const prefix = c.cmd + " " + before;
+      const draft = prefix + (prefix.endsWith(" ") && after.startsWith(" ") ? after.slice(1) : after);
+      setInput(draft);
+      setSlashCaret(prefix.length);
+      pendingCaret.current = prefix.length;
+      return;
+    }
+    setInput("");
+    c.run?.();
   };
   const queueButton = activeStreaming && !readingFiles && (input.trim() || attachments.length > 0) && (
     <button onClick={() => send()} className="h-8 shrink-0 rounded-md px-1.5 text-[0.8125rem] font-medium text-[var(--txt)] hover:bg-[var(--panel-2)]" aria-label={canFollowUp ? "Send while running" : "Queue"} title={canFollowUp ? "Send without stopping work" : "Send after this turn finishes"}>{canFollowUp ? "Send" : "Queue"}</button>
@@ -3810,7 +3830,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                 ref={composerRef}
                 value={input}
                 style={dictating ? { caretColor: "transparent" } : undefined}
+                onSelect={(e) => setSlashCaret(e.currentTarget.selectionStart === e.currentTarget.selectionEnd ? e.currentTarget.selectionStart : 0)}
                 onChange={(e) => {
+                  setSlashCaret(e.target.selectionStart);
                   setInput(e.target.value);
                   setSlashIdx(0);
                 }}
@@ -3858,7 +3880,9 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                     }
                     if (e.key === "Escape") {
                       e.preventDefault();
-                      setInput("");
+                      setInput(input.slice(0, slashStart) + input.slice(caret));
+                      setSlashCaret(slashStart);
+                      pendingCaret.current = slashStart;
                       return;
                     }
                   }

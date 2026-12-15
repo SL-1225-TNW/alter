@@ -104,6 +104,29 @@ const assert = require("node:assert/strict");
     await run("/chat-skill", "first instructions");
     await run("/chat-second", "second instructions");
     await run("/plan-skill", "file instructions");
+    await box.fill("asas /d");
+    await exact("/daily-notes").waitFor();
+    await box.press("Tab");
+    assert.equal(await box.inputValue(), "/daily-notes asas ");
+    const count = await page.evaluate(() => window.sent.length);
+    await box.press("Enter");
+    await page.waitForFunction(n => window.sent.length === n + 1, count);
+    assert.match(await page.evaluate(() => window.sent.at(-1)), /Keep me[\s\S]*Request: asas/);
+    await button("Send message").waitFor();
+    await box.fill("first line\n/d");
+    await exact("/daily-notes").click();
+    assert.equal(await box.inputValue(), "/daily-notes first line\n");
+    await box.fill("draft /d more");
+    for (let i = 0; i < 5; i++) await box.press("ArrowLeft");
+    assert.equal(await box.evaluate(el => el.selectionStart), 8);
+    await exact("/daily-notes").waitFor();
+    await box.press("Escape");
+    assert.equal(await box.inputValue(), "draft  more");
+    for (const text of ["see https://example.com/d", "see /tmp/d", "draft /clear"]) {
+      await box.fill(text);
+      assert.equal(await exact("/daily-notes").count(), 0);
+      assert.equal(await exact("/clear").count(), 0);
+    }
     assert.deepEqual(errors, []);
     console.log("Built-in commands, imported names, duplicate slugs and existing skills passed");
   } finally {
