@@ -888,6 +888,36 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     setQuote(draft?.quote ?? null);
     setEditAt(draft?.editAt ?? null);
   };
+  useLayoutEffect(() => {
+    const key = "alter.reloadDrafts";
+    try {
+      const raw = sessionStorage.getItem(key);
+      sessionStorage.removeItem(key);
+      if (raw) {
+        const restored = JSON.parse(raw);
+        for (const { id } of conversations) {
+          const text = restored[id];
+          if (typeof text !== "string" || !text) continue;
+          if (id === activeId) setInput(text);
+          else draftsRef.current[id] = { input: text, attachments: [], quote: null };
+        }
+      }
+    } catch {}
+    const saveDrafts = () => {
+      const saved: Record<string, string> = {};
+      for (const { id } of convsRef.current) {
+        const draft = id === draftKeyRef.current ? liveDraftRef.current : draftsRef.current[id];
+        const text = draft?.editAt?.original.input ?? draft?.input;
+        if (text) saved[id] = text;
+      }
+      try {
+        sessionStorage.removeItem(key);
+        if (Object.keys(saved).length) sessionStorage.setItem(key, JSON.stringify(saved));
+      } catch {}
+    };
+    window.addEventListener("pagehide", saveDrafts);
+    return () => window.removeEventListener("pagehide", saveDrafts);
+  }, []);
   const paletteWasOpen = useRef(false);
   useLayoutEffect(() => {
     if (showPalette) paletteWasOpen.current = true;
