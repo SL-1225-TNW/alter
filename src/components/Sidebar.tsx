@@ -102,7 +102,7 @@ export default function Sidebar({
       nav.style.paddingRight = `max(0px, calc(0.5rem - ${nav.offsetWidth - nav.clientWidth}px))`;
     };
     const observer = new ResizeObserver(syncGutter);
-    observer.observe(nav);
+    observer.observe(nav, { box: "border-box" });
     syncGutter();
     return () => observer.disconnect();
   }, []);

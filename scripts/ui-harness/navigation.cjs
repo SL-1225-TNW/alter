@@ -471,7 +471,7 @@ const assert = require("node:assert/strict");
     await page.waitForTimeout(150);
     await address.fill("discard this");
     await address.press("Escape");
-    assert.equal(await address.inputValue(), "http://localhost:3000/");
+    await page.waitForFunction(() => document.querySelector('[aria-label="Browser address"]')?.value === "http://localhost:3000/");
     await button("Close browser pane").waitFor();
     const closeBrowser = await button("Close browser pane").boundingBox();
     assert.equal(closeRuns.width, closeBrowser.width);

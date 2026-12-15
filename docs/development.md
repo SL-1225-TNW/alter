@@ -92,6 +92,8 @@ npm run ui-harness:mine    # your own chats and settings, API keys replaced (exp
 
 Run `node scripts/ui-harness/bridge.cjs` with Playwright Chromium to replay a delayed paired review. The connector comes from the `alter-bridge` package, installed from GitHub at the commit pinned in `package.json`. The app extracts bridge.mjs, notify.mjs and inbox.mjs for paired chats. Direct Desktop delivery uses the standalone installation with its own WebSocket dependency. To update the bridge, change the commit in `package.json` and run `npm install`. To try local bridge changes in dev mode, run `npm link` in your alter-bridge folder and `npm link alter-bridge` here.
 
+Run `node scripts/ui-harness/reading.cjs` to measure the transcript at normal and enlarged text sizes. Check both Chromium and WebKit when changing sidebar or message sizing. The sidebar measures the border box so that adjusting its own padding does not trigger another resize notification.
+
 Run `node scripts/ui-harness/chat-drafts.cjs` to check chat switching, edit cancellation, queued attachments and scheduled messages.
 
 Run `node scripts/ui-harness/long-session.cjs` with `playwright-core` and WebKit installed to simulate 125 file reads, an interrupted reply and repeated provider failures. It verifies that recovery keeps the partial answer, avoids extra reads, opens the browser pane on an API browser call and shows an error after two failed retries. The test uses disposable sample data.
