@@ -742,11 +742,13 @@ export async function codexChat(
     }
   };
 
-  const onAbort = () => void invoke("cancel_chat", { id: convId }).catch(() => {});
+  const onAbort = () => void invoke("cancel_chat", { id: convId, runId }).catch(() => {});
   if (signal.aborted) throw new DOMException("Stopped", "AbortError");
-  signal.addEventListener("abort", onAbort);
   try {
-    await runLocalStream("codex_chat", { prompt, images, cwd, convId, runId, sessionId: threadId, model, effort, permissionMode, ...await localContext(permissionMode, room, "codex") }, channel);
+    const context = await localContext(permissionMode, room, "codex");
+    if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+    signal.addEventListener("abort", onAbort);
+    await runLocalStream("codex_chat", { prompt, images, cwd, convId, runId, sessionId: threadId, model, effort, permissionMode, ...context }, channel);
   } finally {
     signal.removeEventListener("abort", onAbort);
     smoother.finish();
@@ -1093,11 +1095,13 @@ export async function claudeCodeChat(
     }
   };
 
-  const onAbort = () => void invoke("cancel_chat", { id: convId }).catch(() => {});
+  const onAbort = () => void invoke("cancel_chat", { id: convId, runId }).catch(() => {});
   if (signal.aborted) throw new DOMException("Stopped", "AbortError");
-  signal.addEventListener("abort", onAbort);
   try {
-    await runLocalStream("claude_code", { prompt, images, cwd, convId, runId, sessionId, model, effort, permissionMode, ...await localContext(permissionMode, room, "claude"), apiKey: apiKey || null }, channel);
+    const context = await localContext(permissionMode, room, "claude");
+    if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+    signal.addEventListener("abort", onAbort);
+    await runLocalStream("claude_code", { prompt, images, cwd, convId, runId, sessionId, model, effort, permissionMode, ...context, apiKey: apiKey || null }, channel);
   } finally {
     signal.removeEventListener("abort", onAbort);
     smoother.finish();

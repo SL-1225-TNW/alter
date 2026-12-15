@@ -201,6 +201,29 @@ impl ChatCancel {
     }
 }
 
+struct LocalTurnCancel<'a> {
+    state: &'a ChatCancel,
+    conv_id: &'a str,
+    run_id: &'a str,
+}
+
+impl<'a> LocalTurnCancel<'a> {
+    fn new(state: &'a ChatCancel, conv_id: &'a str, run_id: &'a str) -> Self {
+        state.clear(conv_id);
+        Self { state, conv_id, run_id }
+    }
+
+    fn stopped(&self) -> bool {
+        self.state.is_cancelled(self.run_id) || self.state.is_cancelled(self.conv_id)
+    }
+}
+
+impl Drop for LocalTurnCancel<'_> {
+    fn drop(&mut self) {
+        self.state.clear(self.run_id);
+    }
+}
+
 #[derive(Default)]
 pub struct ChatInterrupt(pub Mutex<std::collections::HashMap<String, String>>);
 
@@ -422,8 +445,8 @@ async fn claude_close(
 }
 
 #[tauri::command]
-fn cancel_chat(state: tauri::State<ChatCancel>, id: String) {
-    state.request(&id);
+fn cancel_chat(state: tauri::State<ChatCancel>, id: String, run_id: Option<String>) {
+    state.request(run_id.as_deref().unwrap_or(&id));
 }
 
 #[tauri::command]
@@ -1423,10 +1446,10 @@ async fn codex_send(stdin: &mut tokio::process::ChildStdin, msg: serde_json::Val
     stdin.flush().await.map_err(|_| "Codex closed unexpectedly.".to_string())
 }
 
-async fn codex_result(lines: &mut CodexLines, id: u64, cancel: &ChatCancel, conv_id: &str) -> Result<serde_json::Value, String> {
+async fn codex_result(lines: &mut CodexLines, id: u64, cancel: &LocalTurnCancel<'_>) -> Result<serde_json::Value, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        if cancel.is_cancelled(conv_id) {
+        if cancel.stopped() {
             return Err("cancelled".into());
         }
         if std::time::Instant::now() > deadline {
@@ -1505,7 +1528,10 @@ async fn codex_chat(
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<bool, String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
-    cancel.clear(&conv_id);
+    let stop = LocalTurnCancel::new(&cancel, &conv_id, &run_id);
+    if stop.stopped() {
+        return finish_local_stream(&on_chunk);
+    }
     interrupt.clear(&conv_id);
     let mut follow_ups = routes.attach(&conv_id, &run_id)?;
     replies.take(&conv_id);
@@ -1539,6 +1565,9 @@ async fn codex_chat(
     if agent_browser::needs_browser(&mcp) {
         let a = app.clone();
         let _ = tokio::task::spawn_blocking(move || agent_browser::ensure(&a, false)).await;
+    }
+    if stop.stopped() {
+        return finish_local_stream(&on_chunk);
     }
     let mut overrides: Vec<String> = Vec::new();
     for o in agent_browser::codex_overrides(&mcp) {
@@ -1574,7 +1603,7 @@ async fn codex_chat(
             serde_json::json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "alter", "title": "Alter", "version": env!("CARGO_PKG_VERSION") } } }),
         )
         .await?;
-        codex_result(&mut lines, 1, &cancel, &conv_id).await?;
+        codex_result(&mut lines, 1, &stop).await?;
         codex_send(&mut stdin, serde_json::json!({ "method": "initialized" })).await?;
 
         let mut thread = serde_json::json!({ "cwd": dir, "approvalPolicy": policy, "sandbox": sandbox });
@@ -1589,7 +1618,7 @@ async fn codex_chat(
             let mut params = thread.clone();
             params["threadId"] = serde_json::Value::String(sid.to_string());
             codex_send(&mut stdin, serde_json::json!({ "id": 2, "method": "thread/resume", "params": params })).await?;
-            match codex_result(&mut lines, 2, &cancel, &conv_id).await {
+            match codex_result(&mut lines, 2, &stop).await {
                 Ok(r) => opened = Some(r),
                 Err(e) => return Err(format!("Could not resume this Codex chat. Retry, or use /compact to start from a summary. {e}")),
             }
@@ -1598,7 +1627,7 @@ async fn codex_chat(
             Some(r) => r,
             None => {
                 codex_send(&mut stdin, serde_json::json!({ "id": 3, "method": "thread/start", "params": thread })).await?;
-                codex_result(&mut lines, 3, &cancel, &conv_id).await?
+                codex_result(&mut lines, 3, &stop).await?
             }
         };
         let thread_id = opened["thread"]["id"].as_str().ok_or("Codex didn't open a session.")?.to_string();
@@ -1611,6 +1640,9 @@ async fn codex_chat(
         if let Some(m) = &model {
             turn["model"] = serde_json::Value::String(m.clone());
         }
+        if stop.stopped() {
+            return Ok(false);
+        }
         codex_send(&mut stdin, serde_json::json!({ "id": 4, "method": "turn/start", "params": turn })).await?;
 
         let mut turn_id: Option<String> = None;
@@ -1618,7 +1650,7 @@ async fn codex_chat(
         let mut interrupt_sent: Option<std::time::Instant> = None;
         let requested_at = std::time::Instant::now();
         loop {
-            if cancel.is_cancelled(&conv_id) {
+            if stop.stopped() {
                 return Ok(false);
             }
             if interrupt_sent.is_some_and(|t| t.elapsed().as_secs() >= 10) {
@@ -1724,7 +1756,7 @@ async fn codex_chat(
             Ok(())
         }
         Ok(true) => Ok(()),
-        Err(_) if cancel.is_cancelled(&conv_id) => Ok(()),
+        Err(_) if stop.stopped() => Ok(()),
         Err(msg) => Err(local_cli::signin_hint(&msg).unwrap_or(msg)),
     }?;
     finish_local_stream(&on_chunk)
@@ -1751,19 +1783,20 @@ async fn codex_models() -> Result<Vec<serde_json::Value>, String> {
         let stdout = child.stdout.take().ok_or("Codex gave no output stream")?;
         let mut lines = BufReader::new(stdout).lines();
         let cancel = ChatCancel::default();
+        let stop = LocalTurnCancel::new(&cancel, "models", "list");
         codex_send(
             &mut stdin,
             serde_json::json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "alter", "title": "Alter", "version": env!("CARGO_PKG_VERSION") } } }),
         )
         .await?;
-        codex_result(&mut lines, 1, &cancel, "models").await?;
+        codex_result(&mut lines, 1, &stop).await?;
         codex_send(&mut stdin, serde_json::json!({ "method": "initialized" })).await?;
         codex_send(
             &mut stdin,
             serde_json::json!({ "id": 2, "method": "model/list", "params": { "limit": 100, "includeHidden": false } }),
         )
         .await?;
-        let result = codex_result(&mut lines, 2, &cancel, "models").await?;
+        let result = codex_result(&mut lines, 2, &stop).await?;
         Ok(result["data"].as_array().cloned().unwrap_or_default())
     })
     .await
@@ -2131,7 +2164,10 @@ async fn claude_code(
 ) -> Result<bool, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::process::Command;
-    cancel.clear(&conv_id);
+    let stop = LocalTurnCancel::new(&cancel, &conv_id, &run_id);
+    if stop.stopped() {
+        return finish_local_stream(&on_chunk);
+    }
     procs.take_interrupt(&conv_id);
     replies.take(&conv_id);
 
@@ -2181,6 +2217,9 @@ async fn claude_code(
         if agent_browser::needs_browser(&mcp) {
             let a = app.clone();
             let _ = tokio::task::spawn_blocking(move || agent_browser::ensure(&a, false)).await;
+        }
+        if stop.stopped() {
+            return finish_local_stream(&on_chunk);
         }
         if let Some(path) = agent_browser::claude_config(&mcp) {
             cmd.arg("--mcp-config").arg(path);
@@ -2261,6 +2300,10 @@ async fn claude_code(
         })
         .to_string();
         msg.push('\n');
+        if stop.stopped() {
+            close_claude(&mut guard).await;
+            return finish_local_stream(&on_chunk);
+        }
         if p.stdin.write_all(msg.as_bytes()).await.is_err() || p.stdin.flush().await.is_err() {
             close_claude(&mut guard).await;
             return Err("Claude Code process closed — try again.".to_string());
@@ -2272,9 +2315,9 @@ async fn claude_code(
     let mut last_output = std::time::Instant::now();
     let mut interrupted_at: Option<std::time::Instant> = None;
     let mut turn = ClaudeTurn { initial_uuid: Some(initial_uuid), ..ClaudeTurn::default() };
-    let mut inbox = procs.inbox(&conv_id, run_id);
+    let mut inbox = procs.inbox(&conv_id, run_id.clone());
     loop {
-        if cancel.is_cancelled(&conv_id) {
+        if stop.stopped() {
             close_claude(&mut guard).await;
             break;
         }

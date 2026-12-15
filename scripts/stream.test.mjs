@@ -260,3 +260,26 @@ check("codex", "invalid readings do not overwrite previous usage", [
   quota({ ...five, usedPercent: -2 }, { ...week, usedPercent: null }),
   quota({ ...five, windowDurationMins: 60 }, null), codex, turn("completed"),
 ], "Hello", { readings: [] });
+
+for (const provider of ["claude", "codex"]) {
+  test(`${provider} · stopping during bridge setup never dispatches the prompt`, async () => {
+    const api = {};
+    const controller = new AbortController();
+    const calls = [];
+    const invoke = async (cmd) => {
+      calls.push(cmd);
+      if (cmd === "bridge_connector") {
+        controller.abort();
+        return { command: "node", script: "fixture" };
+      }
+    };
+    loadApi(api, (id) => id === "@tauri-apps/api/core" ? { Channel: class {}, invoke } : id === "./tools" ? tools : {}, () => 1);
+    const start = ["request", [], null, "chat"];
+    const args = [null, null, null, "auto", () => {}, () => {}, controller.signal, undefined, undefined, undefined, undefined];
+    const run = provider === "codex"
+      ? api.codexChat(...start, "run", ...args, undefined, "room")
+      : api.claudeCodeChat(...start, ...args, undefined, undefined, "room");
+    await assert.rejects(run, { name: "AbortError" });
+    assert.deepEqual(calls, ["bridge_connector"]);
+  });
+}
