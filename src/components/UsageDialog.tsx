@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { UsageReading } from "../lib/api";
 import PanelClose from "./PanelClose";
 
@@ -9,6 +9,14 @@ const timestamp = (time: number) => new Date(time).toLocaleString(undefined, {
 type Provider = { name: string; reading?: UsageReading };
 
 function ProviderLimits({ name, reading }: Provider) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const resets = [reading?.session?.resetsAt, reading?.weekly?.resetsAt]
+      .filter((time): time is number => time !== undefined && time > now);
+    if (!resets.length) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.min(...resets) - Date.now(), 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [now, reading]);
   return (
     <section className="pt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -23,10 +31,11 @@ function ProviderLimits({ name, reading }: Provider) {
               <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <dt className="text-[var(--txt-dim)]">{key === "session" ? "5 hours" : "Weekly"}</dt>
                 <dd className="text-right tabular-nums">
-                  {limit ? `${limit.percent}% used` : "No reading yet"}
-                  {limit?.resetsAt && (
-                    <span className="text-[var(--txt-dim)]"> · {limit.resetsAt <= Date.now() ? "Reset time passed" : `Resets ${timestamp(limit.resetsAt)}`}</span>
-                  )}
+                  {!limit ? "No reading yet" : limit.resetsAt !== undefined && limit.resetsAt <= now
+                    ? "Reset. Waiting for a new reading."
+                    : <>{limit.percent}% used{limit.resetsAt && (
+                      <span className="text-[var(--txt-dim)]"> · Resets {timestamp(limit.resetsAt)}</span>
+                    )}</>}
                 </dd>
               </div>
             );
@@ -59,7 +68,7 @@ export default function UsageDialog({ provider, onClose }: { provider?: Provider
         {provider ? (
           <>
             <ProviderLimits {...provider} />
-            <p className="mt-3 text-xs leading-5 text-[var(--txt-dim)]">Limits update during chats. Alter shows the last reading until the next one.</p>
+            <p className="mt-3 text-xs leading-5 text-[var(--txt-dim)]">Limits update when {provider.name} reports usage during a chat.</p>
           </>
         ) : (
           <p className="mt-3 text-sm text-[var(--txt-dim)]">Usage limits are unavailable for this connection.</p>
