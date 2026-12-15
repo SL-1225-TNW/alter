@@ -66,12 +66,12 @@ Select text in an answer to start a side chat. The reply preview fits on one lin
 
 - **Enter** or **Send** sends text directly to a running Claude Code or Codex chat without stopping its work. A foreground command may need to finish before the model responds. If delivery is unconfirmed, check the reply before resending. Alter does not repeat it automatically.
 - **Queue** saves a follow-up when the provider cannot take it yet, including during startup, for attachments, after a model or mode change, or when another message is already queued. The current task keeps running. The queued message goes next, including after a reload. If its connection was removed, choose a replacement in that chat before delivery.
-- **Interrupt and send** interrupts the current task and delivers the first queued message. After an interruption, Alter resumes the same Claude session in a fresh process so late events from stopped agents cannot finish the new message. Remove a queued message with ×.
+- **Interrupt and send** is unavailable while background tasks run or for an automatic PR fix. Otherwise it interrupts the current task and delivers the first queued message. After an interruption, Alter resumes the same Claude session in a fresh process so late events from stopped agents cannot finish the new message. Remove a queued message with ×.
 - **Stop** or **Esc** in the composer stops the turn, dismisses pending questions and clears that chat's queue.
 
 ## Long jobs
 
-A chat keeps running when you switch to another chat or hide the window.
+A chat keeps running when you switch to another chat or hide the window. Alter tracks individual Claude research agents as well as the background task list so an early answer can arrive before both reports.
 
 - The composer shows the current action, step count and elapsed time. It flags a minute without a visible update and distinguishes questions and approvals from active work.
 - Choose **Tasks** in the chat header to show or hide background commands and agents on the right. It stays closed until you open it. Select a task for its latest step or result. Drag the left edge to resize. Use **×** beside a finished task to remove it, or **Clear** beside Completed, Failed or Stopped to clear that group. Running tasks and chat messages stay intact. Each chat keeps its own list until the next agent turn or app restart.

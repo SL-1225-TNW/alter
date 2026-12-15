@@ -1864,6 +1864,16 @@ impl ClaudeTurn {
                 self.result_seen = true;
                 return self.settled() || v["is_error"] == true || subtype.starts_with("error");
             }
+            ("system", "task_started" | "task_progress") if v["task_type"] == "local_agent" || v["subagent_type"].is_string() => {
+                if let Some(id) = task_id {
+                    self.background.insert(id.to_string());
+                }
+            }
+            ("system", "task_updated") if matches!(v["patch"]["status"].as_str(), Some("completed" | "failed" | "stopped" | "cancelled")) => {
+                if let Some(id) = task_id {
+                    self.background.remove(id);
+                }
+            }
             ("system", "background_tasks_changed") => {
                 if let Some(tasks) = v["tasks"].as_array() {
                     self.background.clear();
@@ -2000,6 +2010,22 @@ mod local_turn_tests {
             assert!(turn.send_follow_up(inbox.rx.try_recv().unwrap(), &mut stdin).await.is_err());
         });
         assert_eq!(result, Err(CLAUDE_UNCONFIRMED.to_string()));
+    }
+
+    #[test]
+    fn claude_keeps_research_alive_without_a_task_snapshot() {
+        let mut turn = ClaudeTurn::default();
+        for line in [
+            r#"{"type":"system","subtype":"task_started","task_type":"local_agent","task_id":"a"}"#,
+            r#"{"type":"system","subtype":"task_started","subagent_type":"Explore","task_id":"b"}"#,
+            RESULT, FIRST, RESULT,
+        ] {
+            assert!(!turn.event(line));
+            assert!(!turn.settled());
+        }
+        assert!(!turn.event(r#"{"type":"system","subtype":"task_updated","task_id":"b","patch":{"status":"completed"}}"#));
+        assert!(!turn.event(SECOND));
+        assert!(turn.event(RESULT));
     }
 
     #[test]
