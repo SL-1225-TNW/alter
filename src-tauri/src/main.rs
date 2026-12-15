@@ -55,8 +55,51 @@ fn own_privacy_prompts() {
     exec_disclaimed(exe.as_os_str(), std::env::args_os().collect());
 }
 
+#[cfg(target_os = "macos")]
+fn claim_instance(dir: &std::path::Path, retries: u8) -> std::io::Result<Option<std::fs::File>> {
+    use std::fs::{OpenOptions, TryLockError};
+
+    std::fs::create_dir_all(dir)?;
+    let file = OpenOptions::new().write(true).create(true).truncate(false).open(dir.join("instance.lock"))?;
+    for attempt in 0..=retries {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::Error(error)) => return Err(error),
+            Err(TryLockError::WouldBlock) if attempt == retries => return Ok(None),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn concurrent_launch_waits_for_the_previous_instance_to_exit() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let first = claim_instance(&dir, 0).unwrap().unwrap();
+    assert!(claim_instance(&dir, 0).unwrap().is_none());
+    let restart = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(75));
+        drop(first);
+    });
+    let next = claim_instance(&dir, 40).unwrap().unwrap();
+    restart.join().unwrap();
+    drop(next);
+    std::fs::remove_file(dir.join("instance.lock")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
 fn main() {
     #[cfg(target_os = "macos")]
     own_privacy_prompts();
+    #[cfg(target_os = "macos")]
+    let _instance = match claim_instance(&alter_lib::data_dir(), 40) {
+        Ok(Some(file)) => file,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("Cannot lock the Alter data folder: {error}");
+            return;
+        }
+    };
     alter_lib::run()
 }
