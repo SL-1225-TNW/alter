@@ -1,8 +1,10 @@
 # Alter
 
-A small, fast desktop AI companion that remembers you. Bring your own model, or use your Claude Code subscription.
+A desktop AI companion that remembers you. Use Claude Code, Codex or your own model.
 
-![Alter showing project chats and a monthly revenue query](docs/screenshot.png)
+![Alter showing a Claude Code chat with a code change and a table of search times](docs/screenshot.png)
+
+*These screenshots use fictional project data.*
 
 Alter is a native desktop chat app built on Tauri, so it is a few MB and light on memory. It talks to any OpenAI-compatible endpoint or drives the local `claude` CLI, keeps long-term memory across conversations, works inside a folder you attach, runs saved prompts on a schedule, and ships with a browser extension that reuses your Alter connections on GitHub and Frappe Helpdesk without putting a single API key in the browser.
 
@@ -31,7 +33,7 @@ Alter is a native desktop chat app built on Tauri, so it is a few MB and light o
 - Tool outputs are carried into later turns, so "now use that to…" works on every provider.
 - **Skills**: save reusable instructions in the app, or use your Claude Code skills from `~/.claude/skills` and `~/.claude/commands`. Both appear in the slash menu, so `/fix-issue 123` works inside Alter.
 
-![Slash menu](docs/slash.png)
+![Slash menu showing commands to pair Claude and Codex, hand off tasks and check usage](docs/slash.png)
 
 **Memory**
 - Review suggested facts before saving them for future chats. Edit or forget saved facts in Settings.
@@ -51,7 +53,7 @@ Alter is a native desktop chat app built on Tauri, so it is a few MB and light o
 - Grammar fix on any editable field, page summaries from the popup.
 - Details and setup in [`extension/`](extension/README.md).
 
-![Light theme](docs/screenshot-light.png)
+![Codex drafting release notes in Alter’s light theme](docs/screenshot-light.png)
 
 ## Try the prototype
 
@@ -100,7 +102,7 @@ Setup, every setting, sign in, the bridge, what each browser agent may do, and a
 
 ## Settings worth knowing
 
-![Settings](docs/settings.png)
+![Codex connection settings showing the signed-in account and a button to test the connection](docs/settings.png)
 
 | Setting | What it does |
 | --- | --- |

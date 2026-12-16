@@ -99,7 +99,9 @@ fn list_dir(path: String) -> Result<Vec<String>, String> {
 mod bridge;
 mod agent_inbox;
 mod codex_follow_up;
+mod claude_follow_up;
 mod local_cli;
+mod local_runs;
 mod browser;
 mod agent_browser;
 mod browser_pane;
@@ -262,6 +264,7 @@ struct ClaudeProc {
     perm: String,
     mcp: String,
     api_key: String,
+    alter_profile: bool,
     last_used: std::time::Instant,
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,
@@ -429,33 +432,39 @@ impl ClaudeState {
 // Soft interrupt: ask the running turn to stop at the CLI's next boundary. The
 // process and its session survive, so the next message continues with full context.
 #[tauri::command]
-fn agent_reply(replies: tauri::State<'_, AskReplies>, conv_id: String, message: serde_json::Value) {
+fn agent_reply(registry: tauri::State<'_, local_runs::Registry>, replies: tauri::State<'_, AskReplies>, conv_id: String, message: serde_json::Value) {
+    registry.answered(&conv_id, &message);
     replies.push(&conv_id, message.to_string());
 }
 
 #[tauri::command]
-fn claude_interrupt(procs: tauri::State<'_, ClaudeState>, conv_id: String) {
+fn claude_interrupt(registry: tauri::State<'_, local_runs::Registry>, procs: tauri::State<'_, ClaudeState>, conv_id: String) {
+    registry.stop(&conv_id, None, Some("claude"));
     procs.request_interrupt(&conv_id);
 }
 
 #[tauri::command]
 async fn claude_close(
+    registry: tauri::State<'_, local_runs::Registry>,
     cancel: tauri::State<'_, ChatCancel>,
     procs: tauri::State<'_, ClaudeState>,
     conv_id: String,
 ) -> Result<(), String> {
+    registry.stop(&conv_id, None, None);
     cancel.request(&conv_id);
     procs.close(&conv_id).await;
     Ok(())
 }
 
 #[tauri::command]
-fn cancel_chat(state: tauri::State<ChatCancel>, id: String, run_id: Option<String>) {
+fn cancel_chat(registry: tauri::State<'_, local_runs::Registry>, state: tauri::State<ChatCancel>, id: String, run_id: Option<String>) {
+    if let Some(run_id) = run_id.as_deref() { registry.stop(&id, Some(run_id), None); }
     state.request(run_id.as_deref().unwrap_or(&id));
 }
 
 #[tauri::command]
-fn codex_interrupt(state: tauri::State<ChatInterrupt>, conv_id: String, run_id: String) {
+fn codex_interrupt(registry: tauri::State<'_, local_runs::Registry>, state: tauri::State<ChatInterrupt>, conv_id: String, run_id: String) {
+    registry.stop(&conv_id, Some(&run_id), Some("codex"));
     state.request(&conv_id, &run_id);
 }
 
@@ -1295,12 +1304,14 @@ fn keep_awake(on: bool) {
 
 // Generate a short chat title via a cheap Claude Code (haiku) call.
 #[tauri::command]
-async fn claude_title(text: String) -> Result<String, String> {
+async fn claude_title(text: String, alter_profile: Option<bool>) -> Result<String, String> {
     let snippet: String = text.chars().take(500).collect();
     let prompt = format!(
         "Generate a 3-6 word title in Title Case (no quotes, no trailing punctuation) for a chat that starts with this message. Reply with ONLY the title.\n\nMessage: {snippet}"
     );
-    let out = tokio::process::Command::from(agent_cmd(crate::local_cli::claude_bin()))
+    let mut cmd = agent_cmd(crate::local_cli::claude_bin());
+    local_cli::apply_profile(&mut cmd, alter_profile.unwrap_or(false), "")?;
+    let out = tokio::process::Command::from(cmd)
         .arg("-p")
         .arg(&prompt)
         .arg("--model")
@@ -1320,6 +1331,7 @@ async fn claude_title(text: String) -> Result<String, String> {
 // `claude -p`; everything else is an OpenAI-compatible call.
 #[tauri::command]
 async fn complete_once(
+    alter_profile: Option<bool>,
     base_url: String,
     api_key: String,
     model: String,
@@ -1328,7 +1340,9 @@ async fn complete_once(
 ) -> Result<String, String> {
     if base_url.starts_with("claude-code") {
         let full = if system.is_empty() { prompt } else { format!("{system}\n\n{prompt}") };
-        let mut cmd = tokio::process::Command::from(own_group(agent_cmd(crate::local_cli::claude_bin())));
+        let mut command = agent_cmd(crate::local_cli::claude_bin());
+        local_cli::apply_profile(&mut command, alter_profile.unwrap_or(false), &api_key)?;
+        let mut cmd = tokio::process::Command::from(own_group(command));
         cmd.kill_on_drop(true).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         if !api_key.is_empty() {
             cmd.env("ANTHROPIC_API_KEY", &api_key);
@@ -1505,18 +1519,9 @@ fn codex_image(img: &ImageAttachment) -> Result<tempfile::NamedTempFile, String>
     Ok(file)
 }
 
-fn finish_local_stream(channel: &tauri::ipc::Channel<String>) -> Result<bool, String> {
-    channel.send("alter_stream_end".into()).map_err(|e| e.to_string())?;
-    Ok(true)
-}
-
 #[tauri::command]
 async fn codex_chat(
     app: tauri::AppHandle,
-    cancel: tauri::State<'_, ChatCancel>,
-    interrupt: tauri::State<'_, ChatInterrupt>,
-    routes: tauri::State<'_, codex_follow_up::Routes>,
-    replies: tauri::State<'_, AskReplies>,
     prompt: String,
     cwd: Option<String>,
     conv_id: String,
@@ -1528,12 +1533,38 @@ async fn codex_chat(
     images: Option<Vec<ImageAttachment>>,
     identity: Option<String>,
     mcp: Option<serde_json::Value>,
+    alter_profile: Option<bool>,
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<bool, String> {
+    let run = app.state::<local_runs::Registry>().start(&conv_id, &run_id, "codex", alter_profile.unwrap_or(false), on_chunk)?;
+    let on_chunk = run.clone();
+    run.execute(run_codex(app, prompt, cwd, conv_id, run_id, session_id, model, effort, permission_mode, images, identity, mcp, alter_profile, on_chunk)).await
+}
+
+async fn run_codex(
+    app: tauri::AppHandle,
+    prompt: String,
+    cwd: Option<String>,
+    conv_id: String,
+    run_id: String,
+    session_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    permission_mode: Option<String>,
+    images: Option<Vec<ImageAttachment>>,
+    identity: Option<String>,
+    mcp: Option<serde_json::Value>,
+    alter_profile: Option<bool>,
+    on_chunk: std::sync::Arc<local_runs::Run>,
+) -> Result<bool, String> {
+    let cancel = app.state::<ChatCancel>();
+    let interrupt = app.state::<ChatInterrupt>();
+    let routes = app.state::<codex_follow_up::Routes>();
+    let replies = app.state::<AskReplies>();
     use tokio::io::{AsyncBufReadExt, BufReader};
     let stop = LocalTurnCancel::new(&cancel, &conv_id, &run_id);
     if stop.stopped() {
-        return finish_local_stream(&on_chunk);
+        return Ok(true);
     }
     interrupt.clear(&conv_id);
     let mut follow_ups = routes.attach(&conv_id, &run_id)?;
@@ -1570,14 +1601,16 @@ async fn codex_chat(
         let _ = tokio::task::spawn_blocking(move || agent_browser::ensure(&a, false)).await;
     }
     if stop.stopped() {
-        return finish_local_stream(&on_chunk);
+        return Ok(true);
     }
     let mut overrides: Vec<String> = Vec::new();
     for o in agent_browser::codex_overrides(&mcp) {
         overrides.push("-c".into());
         overrides.push(o);
     }
-    let mut child = tokio::process::Command::from(own_group(agent_cmd(&bin)))
+    let mut cmd = agent_cmd(&bin);
+    local_cli::apply_cli_profile(&mut cmd, "codex", alter_profile.unwrap_or(false))?;
+    let mut child = tokio::process::Command::from(own_group(cmd))
         .args(["app-server", "--enable", "default_mode_request_user_input"])
         .args(&overrides)
         .current_dir(&dir)
@@ -1634,7 +1667,7 @@ async fn codex_chat(
             }
         };
         let thread_id = opened["thread"]["id"].as_str().ok_or("Codex didn't open a session.")?.to_string();
-        let _ = on_chunk.send(serde_json::json!({ "type": "alter_thread", "thread_id": thread_id }).to_string());
+        on_chunk.send(serde_json::json!({ "type": "alter_thread", "thread_id": thread_id }).to_string());
 
         let mut turn = serde_json::json!({ "threadId": thread_id, "input": input });
         if let Some(e) = effort {
@@ -1704,7 +1737,7 @@ async fn codex_chat(
                 continue;
             }
             if method.is_empty() {
-                follow_ups.acknowledge(&v, |line| { let _ = on_chunk.send(line); });
+                follow_ups.acknowledge(&v, |line| { on_chunk.send(line); });
                 let reply_id = v.get("id").and_then(|x| x.as_u64());
                 if reply_id == Some(5) {
                     if v.get("error").is_some() {
@@ -1729,7 +1762,7 @@ async fn codex_chat(
                 let phase = if method.starts_with("item/reasoning") { "thinking" } else { "output" };
                 if !last_signal.is_some_and(|(prev, at)| prev == phase && at.elapsed().as_secs() < 3) {
                     last_signal = Some((phase, std::time::Instant::now()));
-                    let _ = on_chunk.send(serde_json::json!({"type":"alter_progress","phase":phase}).to_string());
+                    on_chunk.send(serde_json::json!({"type":"alter_progress","phase":phase}).to_string());
                 }
                 continue;
             }
@@ -1737,9 +1770,9 @@ async fn codex_chat(
                 continue;
             }
             if method == "turn/completed" {
-                follow_ups.finish(&mut lines, |event| { let _ = on_chunk.send(event); }).await;
+                follow_ups.finish(&mut lines, |event| { on_chunk.send(event); }).await;
             }
-            let _ = on_chunk.send(line);
+            on_chunk.send(line);
             if method == "turn/completed" {
                 let turn = &v["params"]["turn"];
                 return match turn["status"].as_str() {
@@ -1755,22 +1788,24 @@ async fn codex_chat(
     drop(temp_images);
     match outcome {
         Ok(false) => {
-            let _ = on_chunk.send(r#"{"type":"alter_interrupted"}"#.to_string());
+            on_chunk.send(r#"{"type":"alter_interrupted"}"#.to_string());
             Ok(())
         }
         Ok(true) => Ok(()),
         Err(_) if stop.stopped() => Ok(()),
         Err(msg) => Err(local_cli::signin_hint(&msg).unwrap_or(msg)),
     }?;
-    finish_local_stream(&on_chunk)
+    Ok(true)
 }
 
 
 #[tauri::command]
-async fn codex_models() -> Result<Vec<serde_json::Value>, String> {
+async fn codex_models(alter_profile: Option<bool>) -> Result<Vec<serde_json::Value>, String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let bin = local_cli::find("codex").ok_or("Codex isn't installed.")?;
-    let mut child = tokio::process::Command::from(own_group(agent_cmd(&bin)))
+    let mut cmd = agent_cmd(&bin);
+    local_cli::apply_cli_profile(&mut cmd, "codex", alter_profile.unwrap_or(false))?;
+    let mut child = tokio::process::Command::from(own_group(cmd))
         .args(["app-server"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1817,6 +1852,7 @@ struct ClaudeDelivery {
 
 #[derive(Default)]
 struct ClaudeTurn {
+    foreground: claude_follow_up::Foreground,
     session_id: Option<String>,
     initial_uuid: Option<String>,
     delivered: HashSet<String>,
@@ -1829,6 +1865,13 @@ struct ClaudeTurn {
 }
 
 impl ClaudeTurn {
+    fn background_request(&mut self, now: std::time::Instant) -> Option<serde_json::Value> {
+        if self.pending.as_ref()?.result_at.is_some() || !self.awaiting.is_empty() {
+            return None;
+        }
+        self.foreground.next(now)
+    }
+
     async fn send_follow_up(&mut self, mut message: ClaudeFollowUp, stdin: &mut (impl tokio::io::AsyncWrite + Unpin)) -> Result<(), String> {
         use tokio::io::AsyncWriteExt;
         if self.delivered.contains(&message.id) {
@@ -1895,6 +1938,7 @@ impl ClaudeTurn {
 
     fn event(&mut self, line: &str) -> bool {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return false };
+        self.foreground.observe(&v, std::time::Instant::now());
         let kind = v["type"].as_str().unwrap_or_default();
         let subtype = v["subtype"].as_str().unwrap_or_default();
         let task_id = v["task_id"].as_str();
@@ -2086,6 +2130,26 @@ mod local_turn_tests {
         assert!(turn.event(RESULT));
     }
 
+    #[test]
+    fn only_move_foreground_work_for_an_unread_follow_up_after_approval() {
+        let mut turn = ClaudeTurn::default();
+        turn.event(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"cmd","name":"Bash"}]}}"#);
+        let due = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        assert!(turn.background_request(due).is_none());
+        turn.pending = Some(ClaudeDelivery {
+            uuid: "echo".into(), id: "msg".into(), text: "Add tests".into(), result_at: None,
+        });
+        turn.event(r#"{"type":"control_request","request_id":"ask","request":{"subtype":"can_use_tool"}}"#);
+        assert!(turn.background_request(due).is_none());
+        turn.awaiting.clear();
+        let request = turn.background_request(due).unwrap();
+        assert_eq!(request["request"]["tool_use_id"], "cmd");
+        turn.event(&serde_json::json!({"type":"control_response","response":{"request_id":request["request_id"],
+            "subtype":"success","response":{"backgrounded":false}}}).to_string());
+        assert!(turn.replay(r#"{"type":"user","isReplay":true,"uuid":"echo"}"#).is_some());
+        assert!(turn.background_request(due + std::time::Duration::from_secs(3)).is_none());
+    }
+
     #[tokio::test]
     async fn claude_follow_up_only_queues_unwritten_messages() {
         let state = ClaudeState::default();
@@ -2248,9 +2312,6 @@ mod local_turn_tests {
 #[tauri::command]
 async fn claude_code(
     app: tauri::AppHandle,
-    cancel: tauri::State<'_, ChatCancel>,
-    procs: tauri::State<'_, ClaudeState>,
-    replies: tauri::State<'_, AskReplies>,
     prompt: String,
     cwd: Option<String>,
     conv_id: String,
@@ -2263,13 +2324,39 @@ async fn claude_code(
     identity: Option<String>,
     mcp: Option<serde_json::Value>,
     api_key: Option<String>,
+    alter_profile: Option<bool>,
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<bool, String> {
+    let run = app.state::<local_runs::Registry>().start(&conv_id, &run_id, "claude", alter_profile.unwrap_or(false), on_chunk)?;
+    let on_chunk = run.clone();
+    run.execute(run_claude(app, prompt, cwd, conv_id, run_id, session_id, model, effort, permission_mode, images, identity, mcp, api_key, alter_profile.unwrap_or(false), on_chunk)).await
+}
+
+async fn run_claude(
+    app: tauri::AppHandle,
+    prompt: String,
+    cwd: Option<String>,
+    conv_id: String,
+    run_id: String,
+    session_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    permission_mode: Option<String>,
+    images: Option<Vec<ImageAttachment>>,
+    identity: Option<String>,
+    mcp: Option<serde_json::Value>,
+    api_key: Option<String>,
+    alter_profile: bool,
+    on_chunk: std::sync::Arc<local_runs::Run>,
+) -> Result<bool, String> {
+    let cancel = app.state::<ChatCancel>();
+    let procs = app.state::<ClaudeState>();
+    let replies = app.state::<AskReplies>();
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::process::Command;
     let stop = LocalTurnCancel::new(&cancel, &conv_id, &run_id);
     if stop.stopped() {
-        return finish_local_stream(&on_chunk);
+        return Ok(true);
     }
     procs.take_interrupt(&conv_id);
     replies.take(&conv_id);
@@ -2294,7 +2381,7 @@ async fn claude_code(
         Some(p) => {
             let alive = matches!(p.child.try_wait(), Ok(None));
             alive && p.rx.is_empty() && same_claude_session(session_id.as_deref(), p.session_id.as_deref())
-                && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key
+                && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key && p.alter_profile == alter_profile
         }
         None => false,
     };
@@ -2302,7 +2389,9 @@ async fn claude_code(
     if !reuse {
         close_claude(&mut guard).await;
         procs.evict_idle(&conv_id).await;
-        let mut cmd = Command::from(own_group(agent_cmd(crate::local_cli::claude_bin())));
+        let mut command = agent_cmd(crate::local_cli::claude_bin());
+        local_cli::apply_profile(&mut command, alter_profile, &api_key)?;
+        let mut cmd = Command::from(own_group(command));
         cmd.arg("-p")
             .arg("--input-format").arg("stream-json")
             .arg("--output-format").arg("stream-json")
@@ -2323,7 +2412,7 @@ async fn claude_code(
             let _ = tokio::task::spawn_blocking(move || agent_browser::ensure(&a, false)).await;
         }
         if stop.stopped() {
-            return finish_local_stream(&on_chunk);
+            return Ok(true);
         }
         if let Some(path) = agent_browser::claude_config(&mcp) {
             cmd.arg("--mcp-config").arg(path);
@@ -2381,6 +2470,7 @@ async fn claude_code(
             perm: perm.clone(),
             mcp: mcp_key.clone(),
             api_key: api_key.clone(),
+            alter_profile,
             last_used: std::time::Instant::now(),
             child,
             stdin,
@@ -2407,7 +2497,7 @@ async fn claude_code(
         msg.push('\n');
         if stop.stopped() {
             close_claude(&mut guard).await;
-            return finish_local_stream(&on_chunk);
+            return Ok(true);
         }
         if p.stdin.write_all(msg.as_bytes()).await.is_err() || p.stdin.flush().await.is_err() {
             close_claude(&mut guard).await;
@@ -2440,7 +2530,7 @@ async fn claude_code(
             interrupted_at = Some(std::time::Instant::now());
             turn.pending = None;
             inbox.rx.close();
-            let _ = on_chunk.send("{\"type\":\"alter_interrupted\"}".to_string());
+            on_chunk.send("{\"type\":\"alter_interrupted\"}".to_string());
         }
         // If the CLI doesn't honour the interrupt in time, fall back to killing it;
         // the session is still resumable on the next turn.
@@ -2461,6 +2551,17 @@ async fn claude_code(
                 }
             }
         }
+        if let Some(request) = turn.background_request(std::time::Instant::now()) {
+            let line = format!("{request}\n");
+            let write = async {
+                p.stdin.write_all(line.as_bytes()).await?;
+                p.stdin.flush().await
+            };
+            if !matches!(tokio::time::timeout(std::time::Duration::from_secs(5), write).await, Ok(Ok(()))) {
+                close_claude(&mut guard).await;
+                return Err(CLAUDE_UNCONFIRMED.to_string());
+            }
+        }
         for mut reply in replies.take(&conv_id) {
             reply.push('\n');
             if p.stdin.write_all(reply.as_bytes()).await.is_err() || p.stdin.flush().await.is_err() {
@@ -2478,12 +2579,12 @@ async fn claude_code(
             Ok(Some(line)) => {
                 last_output = std::time::Instant::now();
                 if let Some(marker) = turn.replay(&line) {
-                    let _ = on_chunk.send(marker);
+                    on_chunk.send(marker);
                     continue;
                 }
                 let done = turn.event(&line);
                 if !line.trim().is_empty() {
-                    let _ = on_chunk.send(line);
+                    on_chunk.send(line);
                 }
                 if done {
                     p.last_used = std::time::Instant::now();
@@ -2521,7 +2622,7 @@ async fn claude_code(
             p.session_id = Some(id);
         }
     }
-    finish_local_stream(&on_chunk)
+    Ok(true)
 }
 
 #[tauri::command]
@@ -2744,7 +2845,7 @@ fn read_claude_skill(name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn claude_models() -> Vec<String> {
+fn claude_models(alter_profile: Option<bool>) -> Vec<String> {
     fn walk(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
         match v {
             serde_json::Value::Object(m) => {
@@ -2763,8 +2864,15 @@ fn claude_models() -> Vec<String> {
     }
     let home = std::env::var("HOME").unwrap_or_default();
     let mut out = std::collections::BTreeSet::new();
-    for f in [".claude.json", ".claude/settings.json"] {
-        if let Ok(v) = std::fs::read_to_string(std::path::Path::new(&home).join(f)).map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap_or_default()) {
+    let root = std::path::Path::new(&home);
+    let paths = if alter_profile.unwrap_or(false) {
+        let dir = data_dir().join("claude-profile");
+        [dir.join(".claude.json"), dir.join("settings.json")]
+    } else {
+        [root.join(".claude.json"), root.join(".claude/settings.json")]
+    };
+    for f in paths {
+        if let Ok(v) = std::fs::read_to_string(f).map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap_or_default()) {
             walk(&v, &mut out);
         }
     }
@@ -2929,7 +3037,7 @@ async fn run_due_routines(dir: &std::path::Path) {
         }
 
         let started_at = now_millis();
-        let content = match complete_once(base_url.into(), api_key.into(), model.into(), system.clone(), prompt.into()).await {
+        let content = match complete_once(connection["alterProfile"].as_bool(), base_url.into(), api_key.into(), model.into(), system.clone(), prompt.into()).await {
             Ok(text) if !text.trim().is_empty() => text,
             Ok(_) => "(routine error: the model returned an empty response)".to_string(),
             Err(e) => format!("(routine error: {e})"),
@@ -3187,6 +3295,7 @@ mod command_tests {
             perm: String::new(),
             mcp: String::new(),
             api_key: String::new(),
+            alter_profile: false,
         });
         state.close("helper").await;
         let eof = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await;
@@ -3462,6 +3571,7 @@ pub fn run() {
             _ => tauri::webview::PermissionResponse::Default,
         })
         .manage(browser::BrowserState::default())
+        .manage(local_runs::Registry::open(data_dir().join("local-runs")))
         .manage(ChatCancel::default())
         .manage(ChatInterrupt::default())
         .manage(codex_follow_up::Routes::default())
@@ -3485,6 +3595,9 @@ pub fn run() {
             read_file,
             write_file,
             notify,
+            local_runs::local_runs,
+            local_runs::acknowledge_local_run,
+            local_runs::reattach_local_run,
             codex_chat,
             codex_models,
             codex_interrupt,

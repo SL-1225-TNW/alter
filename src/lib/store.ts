@@ -16,8 +16,10 @@ export interface Attachment {
 }
 
 export interface Message {
+  followUpId?: string;
   createdAt?: number;
   localReply?: "codex" | "claude";
+  localUsage?: { session: string; model: string; used: number; capacity: number };
   role: "user" | "assistant" | "system" | "tool";
   content: string;
   tool_calls?: ToolCall[];
@@ -41,6 +43,8 @@ export interface PlanItem {
 }
 
 export interface Conversation {
+  activeRun?: { id: string; start: number; mode: Mode; retry: boolean; connection?: string; model: string; folder?: string; waiting?: boolean };
+  taskSnapshot?: { runId: string; tasks: import("./api").AgentRun[]; cleared?: [string, string][] };
   bridge?: { room: string; other: string };
   followUps?: { id: string; runId: string; text: string; quote?: string; createdAt: number; uncertain?: boolean }[];
   queue?: { autoFixPr?: string; text: string; quote?: string; display?: string; attachments?: Attachment[] }[];
@@ -50,6 +54,8 @@ export interface Conversation {
   createdAt: number;
   claudeSessionId?: string; // Claude Code (local) session, for conversation continuity
   codexThreadId?: string;
+  claudeAlterProfile?: boolean;
+  codexAlterProfile?: boolean;
   connectionId?: string; // which connection this chat uses (per-chat, not global)
   model?: string; // resolved model for this chat (e.g. Claude Code sub-model)
   effort?: Effort;
@@ -124,6 +130,7 @@ export const isLocalAgentUrl = (u: string) => isClaudeCodeUrl(u) || isCodexUrl(u
 export type Mode = "auto" | "ask" | "plan" | "chat";
 
 export interface Connection {
+  alterProfile?: boolean;
   id: string;
   name: string;
   baseUrl: string;
@@ -132,6 +139,7 @@ export interface Connection {
 }
 
 function localProviderName(c: Connection) {
+  if (c.alterProfile && !c.apiKey) return isCodexUrl(c.baseUrl) ? "Codex (Alter profile)" : "Claude Code (Alter profile)";
   if (isCodexUrl(c.baseUrl)) return "Codex";
   return c.apiKey ? "Claude Code (API)" : "Claude Code";
 }
@@ -270,7 +278,7 @@ export function isLoopbackEndpoint(url: string): boolean {
   }
 }
 
-export const PROVIDER_PRESETS: Record<string, { baseUrl: string; models: string[] }> = {
+export const PROVIDER_PRESETS: Record<string, { baseUrl: string; models: string[]; alterProfile?: boolean }> = {
   DeepSeek: {
     baseUrl: "https://api.deepseek.com",
     models: ["deepseek-chat", "deepseek-reasoner"],
@@ -300,11 +308,21 @@ export const PROVIDER_PRESETS: Record<string, { baseUrl: string; models: string[
     baseUrl: CLAUDE_CODE_URL,
     models: ["claude-code"],
   },
+  "Claude Code (Alter profile)": {
+    alterProfile: true,
+    baseUrl: CLAUDE_CODE_URL,
+    models: ["claude-code"],
+  },
   "Claude Code (API)": {
     baseUrl: CLAUDE_CODE_URL,
     models: ["claude-code"],
   },
   "Codex (local)": {
+    baseUrl: CODEX_URL,
+    models: ["codex"],
+  },
+  "Codex (Alter profile)": {
+    alterProfile: true,
     baseUrl: CODEX_URL,
     models: ["codex"],
   },

@@ -250,8 +250,90 @@ pub fn cli_set_path(kind: String, path: Option<String>) -> Result<String, String
     Ok(find(name).map(|p| p.display().to_string()).unwrap_or_default())
 }
 
-fn output(bin: &PathBuf, args: &[&str]) -> Option<(bool, String)> {
-    let o = Command::new(bin).args(args).stdin(Stdio::null()).output().ok()?;
+fn configure_profile(cmd: &mut Command, dir: &std::path::Path) {
+    for key in [
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY",
+    ] {
+        cmd.env_remove(key);
+    }
+    cmd.env("CLAUDE_CONFIG_DIR", dir);
+}
+
+pub fn apply_profile(cmd: &mut Command, alter_profile: bool, api_key: &str) -> Result<(), String> {
+    if !alter_profile {
+        return Ok(());
+    }
+    if !api_key.is_empty() {
+        return Err("Choose either a Claude sign-in or an API key.".into());
+    }
+    let dir = crate::data_dir().join("claude-profile");
+    if !dir.is_absolute() {
+        return Err("Cannot find the Alter profile folder.".into());
+    }
+    configure_profile(cmd, &crate::storage_dir(dir)?);
+    Ok(())
+}
+
+fn profile_binary(name: &str, alter_profile: bool) -> Option<PathBuf> {
+    if alter_profile && name == "claude" {
+        let path = claude_bin();
+        return path.is_file().then_some(path);
+    }
+    find(name)
+}
+
+#[test]
+fn isolated_claude_profile_is_process_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new("claude");
+    cmd.env("ANTHROPIC_BASE_URL", "fixture").env("CLAUDE_CONFIG_DIR", "original");
+    apply_profile(&mut cmd, false, "").unwrap();
+    assert!(cmd.get_envs().any(|(key, value)| key == "CLAUDE_CONFIG_DIR" && value == Some("original".as_ref())));
+    assert!(apply_profile(&mut cmd, true, "fixture").is_err());
+    configure_profile(&mut cmd, dir.path());
+    assert!(cmd.get_envs().any(|(key, value)| key == "CLAUDE_CONFIG_DIR" && value == Some(dir.path().as_os_str())));
+    assert!(cmd.get_envs().filter(|(key, _)| *key != "CLAUDE_CONFIG_DIR").all(|(_, value)| value.is_none()));
+}
+
+fn configure_codex_profile(cmd: &mut Command, dir: &std::path::Path) {
+    for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_THREAD_ID"] {
+        cmd.env_remove(key);
+    }
+    cmd.env("CODEX_HOME", dir);
+}
+
+pub fn apply_cli_profile(cmd: &mut Command, name: &str, alter_profile: bool) -> Result<(), String> {
+    if name != "codex" {
+        return apply_profile(cmd, alter_profile, "");
+    }
+    if alter_profile {
+        let dir = crate::data_dir().join("codex-profile");
+        if !dir.is_absolute() {
+            return Err("Cannot find the Alter profile folder.".into());
+        }
+        configure_codex_profile(cmd, &crate::storage_dir(dir)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn isolated_codex_profile_is_process_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new("codex");
+    cmd.env("OPENAI_BASE_URL", "fixture").env("CODEX_HOME", "original");
+    apply_cli_profile(&mut cmd, "codex", false).unwrap();
+    assert!(cmd.get_envs().any(|(key, value)| key == "CODEX_HOME" && value == Some("original".as_ref())));
+    configure_codex_profile(&mut cmd, dir.path());
+    assert!(cmd.get_envs().any(|(key, value)| key == "CODEX_HOME" && value == Some(dir.path().as_os_str())));
+    assert!(cmd.get_envs().filter(|(key, _)| *key != "CODEX_HOME").all(|(_, value)| value.is_none()));
+}
+
+fn profile_output(name: &str, bin: &PathBuf, args: &[&str], alter_profile: bool) -> Option<(bool, String)> {
+    let mut cmd = Command::new(bin);
+    apply_cli_profile(&mut cmd, name, alter_profile).ok()?;
+    let o = cmd.args(args).stdin(Stdio::null()).output().ok()?;
     let mut text = String::from_utf8_lossy(&o.stdout).to_string();
     text.push_str(&String::from_utf8_lossy(&o.stderr));
     Some((o.status.success(), text.trim().to_string()))
@@ -270,9 +352,10 @@ pub struct CliStatus {
 }
 
 #[tauri::command]
-pub fn cli_status(kind: String) -> CliStatus {
+pub fn cli_status(kind: String, alter_profile: Option<bool>) -> CliStatus {
     let name = if kind == "codex" { "codex" } else { "claude" };
-    let Some(bin) = find(name) else {
+    let alter_profile = alter_profile.unwrap_or(false);
+    let Some(bin) = profile_binary(name, alter_profile) else {
         return CliStatus {
             kind,
             installed: false,
@@ -283,9 +366,9 @@ pub fn cli_status(kind: String) -> CliStatus {
             login_command: String::new(),
         };
     };
-    let version = output(&bin, &["--version"]).map(|(_, t)| t.lines().next().unwrap_or("").to_string()).unwrap_or_default();
+    let version = profile_output(name, &bin, &["--version"], alter_profile).map(|(_, t)| t.lines().next().unwrap_or("").to_string()).unwrap_or_default();
     let (signed_in, account, login) = if name == "claude" {
-        let v = output(&bin, &["auth", "status", "--json"])
+        let v = profile_output(name, &bin, &["auth", "status", "--json"], alter_profile)
             .and_then(|(_, t)| serde_json::from_str::<serde_json::Value>(&t).ok());
         let signed = v.as_ref().and_then(|v| v.get("loggedIn")).and_then(|x| x.as_bool());
         let who = v
@@ -296,7 +379,7 @@ pub fn cli_status(kind: String) -> CliStatus {
             .to_string();
         (signed, who, "auth login")
     } else {
-        let t = output(&bin, &["login", "status"]).map(|(_, t)| t).unwrap_or_default();
+        let t = profile_output(name, &bin, &["login", "status"], alter_profile).map(|(_, t)| t).unwrap_or_default();
         let signed = if t.is_empty() { None } else { Some(t.to_lowercase().contains("logged in") && !t.to_lowercase().contains("not logged in")) };
         let who = t.lines().find(|l| l.to_lowercase().contains("logged in")).unwrap_or("").to_string();
         (signed, who, "login")
@@ -304,7 +387,7 @@ pub fn cli_status(kind: String) -> CliStatus {
     CliStatus {
         kind,
         installed: true,
-        login_command: format!("{} {}", shell_path_arg(&bin), login),
+        login_command: if alter_profile { String::new() } else { format!("{} {}", shell_path_arg(&bin), login) },
         path: bin.display().to_string(),
         version,
         signed_in,
@@ -428,13 +511,16 @@ pub fn cli_login_terminal(kind: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn cli_login(app: tauri::AppHandle, kind: String) -> Result<String, String> {
+pub async fn cli_login(app: tauri::AppHandle, kind: String, alter_profile: Option<bool>) -> Result<String, String> {
     use tauri::Emitter;
     use tokio::io::{AsyncBufReadExt, BufReader};
     let name = if kind == "codex" { "codex" } else { "claude" };
-    let bin = find(name).ok_or_else(|| format!("The {name} CLI isn't installed."))?;
+    let alter_profile = alter_profile.unwrap_or(false);
+    let bin = profile_binary(name, alter_profile).ok_or_else(|| format!("The {name} CLI isn't installed."))?;
     let args: &[&str] = if name == "claude" { &["auth", "login", "--claudeai"] } else { &["login"] };
-    let mut child = tokio::process::Command::new(&bin)
+    let mut cmd = Command::new(&bin);
+    apply_cli_profile(&mut cmd, name, alter_profile)?;
+    let mut child = tokio::process::Command::from(crate::own_group(cmd))
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -442,6 +528,7 @@ pub async fn cli_login(app: tauri::AppHandle, kind: String) -> Result<String, St
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("Couldn't start the {name} login ({e})"))?;
+    if let Some(pid) = child.id() { crate::children::track(pid); }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let mut out = BufReader::new(child.stdout.take().ok_or("no output")?).lines();
     let mut err = BufReader::new(child.stderr.take().ok_or("no output")?).lines();
@@ -470,7 +557,7 @@ pub async fn cli_login(app: tauri::AppHandle, kind: String) -> Result<String, St
                 if !sent_url {
                     if let Some(url) = line.split_whitespace().find(|w| w.starts_with("https://")) {
                         sent_url = true;
-                        let _ = app.emit("alter://cli-login-url", serde_json::json!({ "kind": kind, "url": url }));
+                        let _ = app.emit("alter://cli-login-url", serde_json::json!({ "kind": kind, "url": url, "alterProfile": alter_profile }));
                     }
                 }
                 if !line.trim().is_empty() {
@@ -497,11 +584,13 @@ pub fn signin_hint(msg: &str) -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn codex_check() -> Result<String, String> {
+pub async fn codex_check(alter_profile: Option<bool>) -> Result<String, String> {
     let bin = find("codex").ok_or("Codex isn't installed. Install the Codex app or the codex CLI first.")?;
+    let mut cmd = Command::new(&bin);
+    apply_cli_profile(&mut cmd, "codex", alter_profile.unwrap_or(false))?;
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(90),
-        tokio::process::Command::new(&bin)
+        tokio::process::Command::from(cmd).kill_on_drop(true)
             .args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-c", "sandbox_mode=\"read-only\"", "Reply with the single word ok."])
             .current_dir(std::env::temp_dir())
             .stdin(Stdio::null())
@@ -524,7 +613,7 @@ pub async fn codex_check() -> Result<String, String> {
             return Err(signin_hint(&msg).unwrap_or(msg));
         }
         if kind == "turn.completed" {
-            let version = output(&bin, &["--version"]).map(|(_, t)| t).unwrap_or_default();
+            let version = profile_output("codex", &bin, &["--version"], alter_profile.unwrap_or(false)).map(|(_, t)| t).unwrap_or_default();
             return Ok(format!("Codex ready · {version} · signed in and answering"));
         }
     }
