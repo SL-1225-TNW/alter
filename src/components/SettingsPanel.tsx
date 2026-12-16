@@ -21,7 +21,29 @@ import Switch from "./Switch";
 import { confirmDialog } from "../lib/confirm";
 import { useEscapeHold } from "../lib/escape";
 
-function LocalAgentCard({ kind, claudeApi }: { kind: "claude" | "codex"; claudeApi: boolean }) {
+function LoginStatus({ kind, alterProfile = false }: { alterProfile?: boolean; kind: "claude" | "codex" }) {
+  const [status, setStatus] = useState<CliStatus | null>();
+  useEffect(() => {
+    let version = 0;
+    const refresh = async () => {
+      const id = ++version;
+      const next = await cliStatus(kind, alterProfile).catch(() => null);
+      if (id === version) setStatus(next);
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => { version++; window.removeEventListener("focus", refresh); };
+  }, [kind, alterProfile]);
+  const label = status === undefined ? "Checking…"
+    : !status ? "Check unavailable"
+    : !status.installed ? "Install or locate"
+    : status.signedIn === false ? "Sign in"
+    : status.signedIn !== true ? "Check sign-in"
+    : status.account ? `Signed in · ${status.account}` : "Signed in";
+  return <span className="block truncate text-xs text-[var(--txt-dim)]" title={label}>{label}</span>;
+}
+
+function LocalAgentCard({ kind, claudeApi, alterProfile = false }: { alterProfile?: boolean; kind: "claude" | "codex"; claudeApi: boolean }) {
   const [status, setStatus] = useState<CliStatus | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
   const [live, setLive] = useState<{ ok: boolean; msg: string } | "checking" | null>(null);
@@ -32,12 +54,12 @@ function LocalAgentCard({ kind, claudeApi }: { kind: "claude" | "codex"; claudeA
   const signingRef = useRef(false);
   const load = async () => {
     setCheckFailed(false);
-    const s = await cliStatus(kind).catch(() => null);
+    const s = await cliStatus(kind, alterProfile).catch(() => null);
     setStatus(s);
     setCheckFailed(!s);
-    if (kind === "codex" && s?.installed) {
+    if (kind === "codex" && s?.installed && s.signedIn !== false) {
       setLive("checking");
-      await codexCheck()
+      await codexCheck(alterProfile)
         .then((msg) => setLive({ ok: true, msg }))
         .catch((e) => setLive({ ok: false, msg: e instanceof Error ? e.message : String(e) }));
     }
@@ -49,21 +71,21 @@ function LocalAgentCard({ kind, claudeApi }: { kind: "claude" | "codex"; claudeA
     };
     window.addEventListener("focus", onFocus);
     let un: (() => void) | undefined;
-    void listen<{ kind: string; url: string }>("alter://cli-login-url", (e) => {
-      if (e.payload.kind === kind) setLoginUrl(e.payload.url);
+    void listen<{ kind: string; url: string; alterProfile?: boolean }>("alter://cli-login-url", (e) => {
+      if (e.payload.kind === kind && !!e.payload.alterProfile === alterProfile) setLoginUrl(e.payload.url);
     }).then((u) => (un = u));
     return () => {
       window.removeEventListener("focus", onFocus);
       un?.();
     };
-  }, [kind]);
+  }, [kind, alterProfile]);
   const signIn = async () => {
     setSigning(true);
     signingRef.current = true;
     setProblem(null);
     setLoginUrl(null);
     try {
-      await cliLogin(kind);
+      await cliLogin(kind, alterProfile);
       await load();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
@@ -90,7 +112,7 @@ function LocalAgentCard({ kind, claudeApi }: { kind: "claude" | "codex"; claudeA
     }
   };
   const expired = kind === "codex" && live !== "checking" && live !== null && !live.ok;
-  const signedIn = status?.signedIn !== false && !expired;
+  const signedIn = status?.signedIn === true && !expired;
   return (
     <div className="space-y-1 border-b border-[var(--bd-soft)] py-4">
       <div className="flex items-center gap-6">
@@ -151,10 +173,12 @@ function LocalAgentCard({ kind, claudeApi }: { kind: "claude" | "codex"; claudeA
             {status.signedIn === false
               ? "Not signed in"
               : expired
-                ? "Login expired"
+                ? "Couldn’t verify the login"
                 : live === "checking"
                   ? "Checking the login…"
-                  : status.account
+                  : status.signedIn !== true
+                    ? "Couldn’t confirm sign-in"
+                    : status.account
                     ? `Signed in · ${status.account}`
                     : "Signed in"}
           </span>
@@ -185,13 +209,13 @@ function LocalAgentCard({ kind, claudeApi }: { kind: "claude" | "codex"; claudeA
       {problem && (
         <p className="text-[0.8125rem] text-red-400">
           {problem}{" "}
-          <button onClick={() => void cliLoginTerminal(kind)} className="underline hover:text-red-300">
+          {!alterProfile && <button onClick={() => void cliLoginTerminal(kind)} className="underline hover:text-red-300">
             Sign in from Terminal instead
-          </button>
+          </button>}
         </p>
       )}
       {!claudeApi && <p className="text-[0.8125rem] text-[var(--txt-dim)]">
-        Runs the <span className="font-mono">{kind}</span> CLI with your {kind === "claude" ? "Claude" : "ChatGPT"} plan, so there is no key or URL here.
+        {alterProfile ? "This sign-in is only for Alter. Your terminal keeps its own account." : "This connection shares your terminal sign-in. Choose an Alter profile to use a separate account."}
       </p>}
     </div>
   );
@@ -412,9 +436,9 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
     setTestResult(null);
     setForm(next);
   };
-  const connectionError = ({ baseUrl, model, apiKey, name, claudeApi, local }: Connection & { claudeApi?: boolean; local?: boolean }) => {
+  const connectionError = ({ baseUrl, model, apiKey, name, claudeApi, local, alterProfile }: Connection & { claudeApi?: boolean; local?: boolean }) => {
     if (local ?? isLocalAgentUrl(baseUrl)) {
-      return isClaudeCodeUrl(baseUrl) && (claudeApi ?? name === "Claude Code (API)") && !apiKey.trim() ? "Enter a Claude API key." : "";
+      return !alterProfile && isClaudeCodeUrl(baseUrl) && (claudeApi ?? name === "Claude Code (API)") && !apiKey.trim() ? "Enter a Claude API key." : "";
     }
     try {
       if (!["http:", "https:"].includes(new URL(baseUrl.trim()).protocol)) throw new Error();
@@ -429,7 +453,7 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
     setTesting(true);
     setTestResult(null);
     try {
-      const msg = await testConnection(form ? { ...draft, baseUrl: form.baseUrl.trim(), apiKey: form.apiKey.trim(), model: form.model.trim() } : draft);
+      const msg = await testConnection(form ? { ...draft, baseUrl: form.baseUrl.trim(), apiKey: form.apiKey.trim(), model: form.model.trim() } : draft, form?.alterProfile);
       if (version === testVersion.current) setTestResult({ ok: true, msg });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -498,12 +522,12 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
     setTestResult(null);
   };
   const openForm = (f: Connection, isNew: boolean) => {
-    editConnection({ ...f, isNew, local: isLocalAgentUrl(f.baseUrl), claudeApi: isClaudeCodeUrl(f.baseUrl) && (!!f.apiKey || f.name === "Claude Code (API)") }, false);
+    editConnection({ ...f, isNew, local: isLocalAgentUrl(f.baseUrl), claudeApi: !f.alterProfile && isClaudeCodeUrl(f.baseUrl) && (!!f.apiKey || f.name === "Claude Code (API)") }, false);
   };
   const addConnection = () => openForm({ id: newId(), name: "", baseUrl: "", apiKey: "", model: "" }, true);
   const saveForm = (makeDefault = false) => {
     if (!form) return;
-    const conn = { id: form.id, name: form.name.trim() || form.model || "Connection", baseUrl: form.baseUrl.trim(), apiKey: form.apiKey.trim(), model: form.model.trim() };
+    const conn = { id: form.id, alterProfile: form.alterProfile, name: form.name.trim() || form.model || "Connection", baseUrl: form.baseUrl.trim(), apiKey: form.apiKey.trim(), model: form.model.trim() };
     const synced = syncedConnections();
     const next = firstSetup ? [conn] : form.isNew ? [...synced, conn] : synced.map((c) => (c.id === conn.id ? { ...c, ...conn } : c));
     const top = firstSetup || makeDefault || conn.id === currentId ? conn : null;
@@ -536,7 +560,7 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
     if (!preset) return;
     const [baseUrl, model] = [preset.baseUrl, preset.models[0]];
     name = name.replace(/ \(local\)$/, "");
-    openForm({ id: newId(), name, baseUrl, apiKey: "", model }, true);
+    openForm({ id: newId(), name, baseUrl, apiKey: "", model, alterProfile: preset.alterProfile }, true);
   };
   // Every change lands as it is made: there is no Save to forget and nothing
   // is lost to Esc or a tab switch.
@@ -750,7 +774,7 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
                               </span>
                               <span className="mt-0.5 block truncate text-xs text-[var(--txt-dim)]" title={isLocalAgentUrl(c.baseUrl) ? undefined : `${c.model} · ${c.baseUrl}`}>
                                 {isLocalAgentUrl(c.baseUrl)
-                                  ? c.apiKey ? "Runs on this Mac with your API key" : "Runs on this Mac with your plan"
+                                  ? c.apiKey ? "Uses your API key" : <LoginStatus key={c.baseUrl} alterProfile={c.alterProfile} kind={isCodexUrl(c.baseUrl) ? "codex" : "claude"} />
                                   : [c.name === c.model ? "" : c.model || "no model", c.baseUrl.replace(/^https?:\/\//, "") || "no URL"].filter(Boolean).join(" · ")}
                               </span>
                             </span>
@@ -772,16 +796,20 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
                         {Object.keys(PROVIDER_PRESETS)
                           .filter((name) => !QUICK_ADD_HIDDEN.includes(name))
                           .filter((name) => {
-                            const have = (c: { baseUrl: string; apiKey: string }) =>
-                              name === "Claude Code (local)" ? isClaudeCodeUrl(c.baseUrl) && !c.apiKey
+                            const preset = PROVIDER_PRESETS[name];
+                            const have = (c: Connection) =>
+                              preset.alterProfile ? c.baseUrl === preset.baseUrl && !!c.alterProfile
+                              : c.alterProfile ? false
+                              : name === "Claude Code (local)" ? isClaudeCodeUrl(c.baseUrl) && !c.apiKey
                               : name === "Claude Code (API)" ? isClaudeCodeUrl(c.baseUrl) && !!c.apiKey
                               : name === "Codex (local)" ? isCodexUrl(c.baseUrl)
                               : name === "DeepSeek" && !firstSetup && c.baseUrl.replace(/\/(v1\/?)?$/, "") === PROVIDER_PRESETS.DeepSeek.baseUrl;
                             return !conns.some(have);
                           })
                           .map((name) => (
-                          <button key={name} onClick={() => applyPreset(name)} className={action}>
+                          <button key={name} onClick={() => applyPreset(name)} className={`${action} max-w-full text-left`} aria-label={name.replace(/ \(local\)$/, "")}>
                             {name.replace(/ \(local\)$/, "")}
+                            {(name.endsWith("(local)") || PROVIDER_PRESETS[name].alterProfile) && <LoginStatus alterProfile={PROVIDER_PRESETS[name].alterProfile} kind={name.startsWith("Codex ") ? "codex" : "claude"} />}
                           </button>
                         ))}
                         <button onClick={addConnection} className={action}>
@@ -813,7 +841,7 @@ export default function SettingsPanel({ connectionDraft, settings, memories, pro
                   />
                   {editing.local ? (
                     <>
-                      <LocalAgentCard kind={isCodexUrl(editing.baseUrl) ? "codex" : "claude"} claudeApi={editing.claudeApi} />
+                      <LocalAgentCard key={editing.id} alterProfile={editing.alterProfile} kind={isCodexUrl(editing.baseUrl) ? "codex" : "claude"} claudeApi={editing.claudeApi} />
                       {editing.claudeApi && (
                         <Row
                           title={<label htmlFor="connection-key">API key</label>}

@@ -6,7 +6,11 @@ On first launch, Alter opens **Connections**. Choose a provider or **Custom**, e
 
 Change a connection’s name under **Settings → Connections** and select **Save**. The name stays after you restart Alter. The connection picker and command palette show your label alongside the local provider.
 
-There are three kinds.
+## Separate sign-ins for Alter
+
+**Claude Code** and **Codex** share the sign-in you use in Terminal. To keep your terminal account unchanged, open **Settings → Connections**, choose **Claude Code (Alter profile)** or **Codex (Alter profile)**, select **Sign in**, then **Add connection**. You can keep both connections and switch from the model menu. Check the account shown on the connection before you send a message.
+
+Switching profiles in a chat starts a new provider session and sends earlier chat context to the selected account. Start a new chat if you want to keep those conversations separate. Each profile has its own usage readings. Terminal sign-in fallback and the browser extension are available only for the shared profiles.
 
 ## 1. OpenAI compatible endpoint
 
@@ -31,7 +35,7 @@ Choose **Claude Code (API)** to use API credits instead. This option requires a 
 
 **Status:** Settings runs `claude auth status --json` and shows `Signed in · <email>` with the version, or `Not signed in`.
 
-**Sign in:** the button runs `claude auth login --claudeai` in the background, opens the login URL in your browser, and waits up to 5 minutes. If the browser did not open, click **Open the sign in page**. If that fails, **Sign in from Terminal instead** opens Terminal on the same command.
+**Sign in:** the button runs `claude auth login --claudeai` in the background, opens the login URL in your browser, and waits up to 5 minutes. If the browser did not open, click **Open the sign in page**. For the shared profile, **Sign in from Terminal instead** opens Terminal on the same command.
 
 **Models:** the composer offers Opus, Sonnet and Haiku plus an effort level per chat.
 

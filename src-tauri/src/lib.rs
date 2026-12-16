@@ -264,6 +264,7 @@ struct ClaudeProc {
     perm: String,
     mcp: String,
     api_key: String,
+    alter_profile: bool,
     last_used: std::time::Instant,
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,
@@ -1305,12 +1306,14 @@ fn keep_awake(on: bool) {
 
 // Generate a short chat title via a cheap Claude Code (haiku) call.
 #[tauri::command]
-async fn claude_title(text: String) -> Result<String, String> {
+async fn claude_title(text: String, alter_profile: Option<bool>) -> Result<String, String> {
     let snippet: String = text.chars().take(500).collect();
     let prompt = format!(
         "Generate a 3-6 word title in Title Case (no quotes, no trailing punctuation) for a chat that starts with this message. Reply with ONLY the title.\n\nMessage: {snippet}"
     );
-    let out = tokio::process::Command::from(agent_cmd(crate::local_cli::claude_bin()))
+    let mut cmd = agent_cmd(crate::local_cli::claude_bin());
+    local_cli::apply_profile(&mut cmd, alter_profile.unwrap_or(false), "")?;
+    let out = tokio::process::Command::from(cmd)
         .arg("-p")
         .arg(&prompt)
         .arg("--model")
@@ -1330,6 +1333,7 @@ async fn claude_title(text: String) -> Result<String, String> {
 // `claude -p`; everything else is an OpenAI-compatible call.
 #[tauri::command]
 async fn complete_once(
+    alter_profile: Option<bool>,
     base_url: String,
     api_key: String,
     model: String,
@@ -1338,7 +1342,9 @@ async fn complete_once(
 ) -> Result<String, String> {
     if base_url.starts_with("claude-code") {
         let full = if system.is_empty() { prompt } else { format!("{system}\n\n{prompt}") };
-        let mut cmd = tokio::process::Command::from(own_group(agent_cmd(crate::local_cli::claude_bin())));
+        let mut command = agent_cmd(crate::local_cli::claude_bin());
+        local_cli::apply_profile(&mut command, alter_profile.unwrap_or(false), &api_key)?;
+        let mut cmd = tokio::process::Command::from(own_group(command));
         cmd.kill_on_drop(true).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         if !api_key.is_empty() {
             cmd.env("ANTHROPIC_API_KEY", &api_key);
@@ -1529,11 +1535,12 @@ async fn codex_chat(
     images: Option<Vec<ImageAttachment>>,
     identity: Option<String>,
     mcp: Option<serde_json::Value>,
+    alter_profile: Option<bool>,
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<bool, String> {
-    let run = app.state::<local_runs::Registry>().start(&conv_id, &run_id, "codex", false, on_chunk)?;
+    let run = app.state::<local_runs::Registry>().start(&conv_id, &run_id, "codex", alter_profile.unwrap_or(false), on_chunk)?;
     let on_chunk = run.clone();
-    run.execute(run_codex(app, prompt, cwd, conv_id, run_id, session_id, model, effort, permission_mode, images, identity, mcp, on_chunk)).await
+    run.execute(run_codex(app, prompt, cwd, conv_id, run_id, session_id, model, effort, permission_mode, images, identity, mcp, alter_profile, on_chunk)).await
 }
 
 async fn run_codex(
@@ -1549,6 +1556,7 @@ async fn run_codex(
     images: Option<Vec<ImageAttachment>>,
     identity: Option<String>,
     mcp: Option<serde_json::Value>,
+    alter_profile: Option<bool>,
     on_chunk: std::sync::Arc<local_runs::Run>,
 ) -> Result<bool, String> {
     let cancel = app.state::<ChatCancel>();
@@ -1602,7 +1610,9 @@ async fn run_codex(
         overrides.push("-c".into());
         overrides.push(o);
     }
-    let mut child = tokio::process::Command::from(own_group(agent_cmd(&bin)))
+    let mut cmd = agent_cmd(&bin);
+    local_cli::apply_cli_profile(&mut cmd, "codex", alter_profile.unwrap_or(false))?;
+    let mut child = tokio::process::Command::from(own_group(cmd))
         .args(["app-server", "--enable", "default_mode_request_user_input"])
         .args(&overrides)
         .current_dir(&dir)
@@ -1792,10 +1802,12 @@ async fn run_codex(
 
 
 #[tauri::command]
-async fn codex_models() -> Result<Vec<serde_json::Value>, String> {
+async fn codex_models(alter_profile: Option<bool>) -> Result<Vec<serde_json::Value>, String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let bin = local_cli::find("codex").ok_or("Codex isn't installed.")?;
-    let mut child = tokio::process::Command::from(own_group(agent_cmd(&bin)))
+    let mut cmd = agent_cmd(&bin);
+    local_cli::apply_cli_profile(&mut cmd, "codex", alter_profile.unwrap_or(false))?;
+    let mut child = tokio::process::Command::from(own_group(cmd))
         .args(["app-server"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -2314,11 +2326,12 @@ async fn claude_code(
     identity: Option<String>,
     mcp: Option<serde_json::Value>,
     api_key: Option<String>,
+    alter_profile: Option<bool>,
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<bool, String> {
-    let run = app.state::<local_runs::Registry>().start(&conv_id, &run_id, "claude", false, on_chunk)?;
+    let run = app.state::<local_runs::Registry>().start(&conv_id, &run_id, "claude", alter_profile.unwrap_or(false), on_chunk)?;
     let on_chunk = run.clone();
-    run.execute(run_claude(app, prompt, cwd, conv_id, run_id, session_id, model, effort, permission_mode, images, identity, mcp, api_key, on_chunk)).await
+    run.execute(run_claude(app, prompt, cwd, conv_id, run_id, session_id, model, effort, permission_mode, images, identity, mcp, api_key, alter_profile.unwrap_or(false), on_chunk)).await
 }
 
 async fn run_claude(
@@ -2335,6 +2348,7 @@ async fn run_claude(
     identity: Option<String>,
     mcp: Option<serde_json::Value>,
     api_key: Option<String>,
+    alter_profile: bool,
     on_chunk: std::sync::Arc<local_runs::Run>,
 ) -> Result<bool, String> {
     let cancel = app.state::<ChatCancel>();
@@ -2369,7 +2383,7 @@ async fn run_claude(
         Some(p) => {
             let alive = matches!(p.child.try_wait(), Ok(None));
             alive && p.rx.is_empty() && same_claude_session(session_id.as_deref(), p.session_id.as_deref())
-                && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key
+                && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key && p.alter_profile == alter_profile
         }
         None => false,
     };
@@ -2377,7 +2391,9 @@ async fn run_claude(
     if !reuse {
         close_claude(&mut guard).await;
         procs.evict_idle(&conv_id).await;
-        let mut cmd = Command::from(own_group(agent_cmd(crate::local_cli::claude_bin())));
+        let mut command = agent_cmd(crate::local_cli::claude_bin());
+        local_cli::apply_profile(&mut command, alter_profile, &api_key)?;
+        let mut cmd = Command::from(own_group(command));
         cmd.arg("-p")
             .arg("--input-format").arg("stream-json")
             .arg("--output-format").arg("stream-json")
@@ -2456,6 +2472,7 @@ async fn run_claude(
             perm: perm.clone(),
             mcp: mcp_key.clone(),
             api_key: api_key.clone(),
+            alter_profile,
             last_used: std::time::Instant::now(),
             child,
             stdin,
@@ -2826,7 +2843,7 @@ fn read_claude_skill(name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn claude_models() -> Vec<String> {
+fn claude_models(alter_profile: Option<bool>) -> Vec<String> {
     fn walk(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
         match v {
             serde_json::Value::Object(m) => {
@@ -2845,8 +2862,15 @@ fn claude_models() -> Vec<String> {
     }
     let home = std::env::var("HOME").unwrap_or_default();
     let mut out = std::collections::BTreeSet::new();
-    for f in [".claude.json", ".claude/settings.json"] {
-        if let Ok(v) = std::fs::read_to_string(std::path::Path::new(&home).join(f)).map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap_or_default()) {
+    let root = std::path::Path::new(&home);
+    let paths = if alter_profile.unwrap_or(false) {
+        let dir = data_dir().join("claude-profile");
+        [dir.join(".claude.json"), dir.join("settings.json")]
+    } else {
+        [root.join(".claude.json"), root.join(".claude/settings.json")]
+    };
+    for f in paths {
+        if let Ok(v) = std::fs::read_to_string(f).map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap_or_default()) {
             walk(&v, &mut out);
         }
     }
@@ -3011,7 +3035,7 @@ async fn run_due_routines(dir: &std::path::Path) {
         }
 
         let started_at = now_millis();
-        let content = match complete_once(base_url.into(), api_key.into(), model.into(), system.clone(), prompt.into()).await {
+        let content = match complete_once(connection["alterProfile"].as_bool(), base_url.into(), api_key.into(), model.into(), system.clone(), prompt.into()).await {
             Ok(text) if !text.trim().is_empty() => text,
             Ok(_) => "(routine error: the model returned an empty response)".to_string(),
             Err(e) => format!("(routine error: {e})"),
@@ -3269,6 +3293,7 @@ mod command_tests {
             perm: String::new(),
             mcp: String::new(),
             api_key: String::new(),
+            alter_profile: false,
         });
         state.close("helper").await;
         let eof = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await;
