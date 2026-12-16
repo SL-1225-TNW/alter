@@ -100,6 +100,7 @@ mod bridge;
 mod agent_inbox;
 mod codex_follow_up;
 mod local_cli;
+mod local_runs;
 mod browser;
 mod agent_browser;
 mod browser_pane;
@@ -429,33 +430,39 @@ impl ClaudeState {
 // Soft interrupt: ask the running turn to stop at the CLI's next boundary. The
 // process and its session survive, so the next message continues with full context.
 #[tauri::command]
-fn agent_reply(replies: tauri::State<'_, AskReplies>, conv_id: String, message: serde_json::Value) {
+fn agent_reply(registry: tauri::State<'_, local_runs::Registry>, replies: tauri::State<'_, AskReplies>, conv_id: String, message: serde_json::Value) {
+    registry.answered(&conv_id, &message);
     replies.push(&conv_id, message.to_string());
 }
 
 #[tauri::command]
-fn claude_interrupt(procs: tauri::State<'_, ClaudeState>, conv_id: String) {
+fn claude_interrupt(registry: tauri::State<'_, local_runs::Registry>, procs: tauri::State<'_, ClaudeState>, conv_id: String) {
+    registry.stop(&conv_id, None, Some("claude"));
     procs.request_interrupt(&conv_id);
 }
 
 #[tauri::command]
 async fn claude_close(
+    registry: tauri::State<'_, local_runs::Registry>,
     cancel: tauri::State<'_, ChatCancel>,
     procs: tauri::State<'_, ClaudeState>,
     conv_id: String,
 ) -> Result<(), String> {
+    registry.stop(&conv_id, None, None);
     cancel.request(&conv_id);
     procs.close(&conv_id).await;
     Ok(())
 }
 
 #[tauri::command]
-fn cancel_chat(state: tauri::State<ChatCancel>, id: String, run_id: Option<String>) {
+fn cancel_chat(registry: tauri::State<'_, local_runs::Registry>, state: tauri::State<ChatCancel>, id: String, run_id: Option<String>) {
+    if let Some(run_id) = run_id.as_deref() { registry.stop(&id, Some(run_id), None); }
     state.request(run_id.as_deref().unwrap_or(&id));
 }
 
 #[tauri::command]
-fn codex_interrupt(state: tauri::State<ChatInterrupt>, conv_id: String, run_id: String) {
+fn codex_interrupt(registry: tauri::State<'_, local_runs::Registry>, state: tauri::State<ChatInterrupt>, conv_id: String, run_id: String) {
+    registry.stop(&conv_id, Some(&run_id), Some("codex"));
     state.request(&conv_id, &run_id);
 }
 
@@ -1507,18 +1514,9 @@ fn codex_image(img: &ImageAttachment) -> Result<tempfile::NamedTempFile, String>
     Ok(file)
 }
 
-fn finish_local_stream(channel: &tauri::ipc::Channel<String>) -> Result<bool, String> {
-    channel.send("alter_stream_end".into()).map_err(|e| e.to_string())?;
-    Ok(true)
-}
-
 #[tauri::command]
 async fn codex_chat(
     app: tauri::AppHandle,
-    cancel: tauri::State<'_, ChatCancel>,
-    interrupt: tauri::State<'_, ChatInterrupt>,
-    routes: tauri::State<'_, codex_follow_up::Routes>,
-    replies: tauri::State<'_, AskReplies>,
     prompt: String,
     cwd: Option<String>,
     conv_id: String,
@@ -1532,10 +1530,34 @@ async fn codex_chat(
     mcp: Option<serde_json::Value>,
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<bool, String> {
+    let run = app.state::<local_runs::Registry>().start(&conv_id, &run_id, "codex", false, on_chunk)?;
+    let on_chunk = run.clone();
+    run.execute(run_codex(app, prompt, cwd, conv_id, run_id, session_id, model, effort, permission_mode, images, identity, mcp, on_chunk)).await
+}
+
+async fn run_codex(
+    app: tauri::AppHandle,
+    prompt: String,
+    cwd: Option<String>,
+    conv_id: String,
+    run_id: String,
+    session_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    permission_mode: Option<String>,
+    images: Option<Vec<ImageAttachment>>,
+    identity: Option<String>,
+    mcp: Option<serde_json::Value>,
+    on_chunk: std::sync::Arc<local_runs::Run>,
+) -> Result<bool, String> {
+    let cancel = app.state::<ChatCancel>();
+    let interrupt = app.state::<ChatInterrupt>();
+    let routes = app.state::<codex_follow_up::Routes>();
+    let replies = app.state::<AskReplies>();
     use tokio::io::{AsyncBufReadExt, BufReader};
     let stop = LocalTurnCancel::new(&cancel, &conv_id, &run_id);
     if stop.stopped() {
-        return finish_local_stream(&on_chunk);
+        return Ok(true);
     }
     interrupt.clear(&conv_id);
     let mut follow_ups = routes.attach(&conv_id, &run_id)?;
@@ -1572,7 +1594,7 @@ async fn codex_chat(
         let _ = tokio::task::spawn_blocking(move || agent_browser::ensure(&a, false)).await;
     }
     if stop.stopped() {
-        return finish_local_stream(&on_chunk);
+        return Ok(true);
     }
     let mut overrides: Vec<String> = Vec::new();
     for o in agent_browser::codex_overrides(&mcp) {
@@ -1636,7 +1658,7 @@ async fn codex_chat(
             }
         };
         let thread_id = opened["thread"]["id"].as_str().ok_or("Codex didn't open a session.")?.to_string();
-        let _ = on_chunk.send(serde_json::json!({ "type": "alter_thread", "thread_id": thread_id }).to_string());
+        on_chunk.send(serde_json::json!({ "type": "alter_thread", "thread_id": thread_id }).to_string());
 
         let mut turn = serde_json::json!({ "threadId": thread_id, "input": input });
         if let Some(e) = effort {
@@ -1706,7 +1728,7 @@ async fn codex_chat(
                 continue;
             }
             if method.is_empty() {
-                follow_ups.acknowledge(&v, |line| { let _ = on_chunk.send(line); });
+                follow_ups.acknowledge(&v, |line| { on_chunk.send(line); });
                 let reply_id = v.get("id").and_then(|x| x.as_u64());
                 if reply_id == Some(5) {
                     if v.get("error").is_some() {
@@ -1731,7 +1753,7 @@ async fn codex_chat(
                 let phase = if method.starts_with("item/reasoning") { "thinking" } else { "output" };
                 if !last_signal.is_some_and(|(prev, at)| prev == phase && at.elapsed().as_secs() < 3) {
                     last_signal = Some((phase, std::time::Instant::now()));
-                    let _ = on_chunk.send(serde_json::json!({"type":"alter_progress","phase":phase}).to_string());
+                    on_chunk.send(serde_json::json!({"type":"alter_progress","phase":phase}).to_string());
                 }
                 continue;
             }
@@ -1739,9 +1761,9 @@ async fn codex_chat(
                 continue;
             }
             if method == "turn/completed" {
-                follow_ups.finish(&mut lines, |event| { let _ = on_chunk.send(event); }).await;
+                follow_ups.finish(&mut lines, |event| { on_chunk.send(event); }).await;
             }
-            let _ = on_chunk.send(line);
+            on_chunk.send(line);
             if method == "turn/completed" {
                 let turn = &v["params"]["turn"];
                 return match turn["status"].as_str() {
@@ -1757,14 +1779,14 @@ async fn codex_chat(
     drop(temp_images);
     match outcome {
         Ok(false) => {
-            let _ = on_chunk.send(r#"{"type":"alter_interrupted"}"#.to_string());
+            on_chunk.send(r#"{"type":"alter_interrupted"}"#.to_string());
             Ok(())
         }
         Ok(true) => Ok(()),
         Err(_) if stop.stopped() => Ok(()),
         Err(msg) => Err(local_cli::signin_hint(&msg).unwrap_or(msg)),
     }?;
-    finish_local_stream(&on_chunk)
+    Ok(true)
 }
 
 
@@ -2250,9 +2272,6 @@ mod local_turn_tests {
 #[tauri::command]
 async fn claude_code(
     app: tauri::AppHandle,
-    cancel: tauri::State<'_, ChatCancel>,
-    procs: tauri::State<'_, ClaudeState>,
-    replies: tauri::State<'_, AskReplies>,
     prompt: String,
     cwd: Option<String>,
     conv_id: String,
@@ -2267,11 +2286,35 @@ async fn claude_code(
     api_key: Option<String>,
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<bool, String> {
+    let run = app.state::<local_runs::Registry>().start(&conv_id, &run_id, "claude", false, on_chunk)?;
+    let on_chunk = run.clone();
+    run.execute(run_claude(app, prompt, cwd, conv_id, run_id, session_id, model, effort, permission_mode, images, identity, mcp, api_key, on_chunk)).await
+}
+
+async fn run_claude(
+    app: tauri::AppHandle,
+    prompt: String,
+    cwd: Option<String>,
+    conv_id: String,
+    run_id: String,
+    session_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    permission_mode: Option<String>,
+    images: Option<Vec<ImageAttachment>>,
+    identity: Option<String>,
+    mcp: Option<serde_json::Value>,
+    api_key: Option<String>,
+    on_chunk: std::sync::Arc<local_runs::Run>,
+) -> Result<bool, String> {
+    let cancel = app.state::<ChatCancel>();
+    let procs = app.state::<ClaudeState>();
+    let replies = app.state::<AskReplies>();
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::process::Command;
     let stop = LocalTurnCancel::new(&cancel, &conv_id, &run_id);
     if stop.stopped() {
-        return finish_local_stream(&on_chunk);
+        return Ok(true);
     }
     procs.take_interrupt(&conv_id);
     replies.take(&conv_id);
@@ -2325,7 +2368,7 @@ async fn claude_code(
             let _ = tokio::task::spawn_blocking(move || agent_browser::ensure(&a, false)).await;
         }
         if stop.stopped() {
-            return finish_local_stream(&on_chunk);
+            return Ok(true);
         }
         if let Some(path) = agent_browser::claude_config(&mcp) {
             cmd.arg("--mcp-config").arg(path);
@@ -2409,7 +2452,7 @@ async fn claude_code(
         msg.push('\n');
         if stop.stopped() {
             close_claude(&mut guard).await;
-            return finish_local_stream(&on_chunk);
+            return Ok(true);
         }
         if p.stdin.write_all(msg.as_bytes()).await.is_err() || p.stdin.flush().await.is_err() {
             close_claude(&mut guard).await;
@@ -2442,7 +2485,7 @@ async fn claude_code(
             interrupted_at = Some(std::time::Instant::now());
             turn.pending = None;
             inbox.rx.close();
-            let _ = on_chunk.send("{\"type\":\"alter_interrupted\"}".to_string());
+            on_chunk.send("{\"type\":\"alter_interrupted\"}".to_string());
         }
         // If the CLI doesn't honour the interrupt in time, fall back to killing it;
         // the session is still resumable on the next turn.
@@ -2480,12 +2523,12 @@ async fn claude_code(
             Ok(Some(line)) => {
                 last_output = std::time::Instant::now();
                 if let Some(marker) = turn.replay(&line) {
-                    let _ = on_chunk.send(marker);
+                    on_chunk.send(marker);
                     continue;
                 }
                 let done = turn.event(&line);
                 if !line.trim().is_empty() {
-                    let _ = on_chunk.send(line);
+                    on_chunk.send(line);
                 }
                 if done {
                     p.last_used = std::time::Instant::now();
@@ -2523,7 +2566,7 @@ async fn claude_code(
             p.session_id = Some(id);
         }
     }
-    finish_local_stream(&on_chunk)
+    Ok(true)
 }
 
 #[tauri::command]
@@ -3460,6 +3503,7 @@ pub fn run() {
             _ => tauri::webview::PermissionResponse::Default,
         })
         .manage(browser::BrowserState::default())
+        .manage(local_runs::Registry::open(data_dir().join("local-runs")))
         .manage(ChatCancel::default())
         .manage(ChatInterrupt::default())
         .manage(codex_follow_up::Routes::default())
@@ -3483,6 +3527,9 @@ pub fn run() {
             read_file,
             write_file,
             notify,
+            local_runs::local_runs,
+            local_runs::acknowledge_local_run,
+            local_runs::reattach_local_run,
             codex_chat,
             codex_models,
             codex_interrupt,

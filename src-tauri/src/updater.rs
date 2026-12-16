@@ -67,6 +67,7 @@ pub fn update_status() -> serde_json::Value {
 
 pub fn busy(app: &AppHandle) -> bool {
     BUSY.load(Ordering::SeqCst)
+        || app.try_state::<crate::local_runs::Registry>().is_some_and(|runs| runs.running())
         || app
             .try_state::<crate::bridge::BridgeState>()
             .map(|s| !s.running.lock().unwrap_or_else(|e| e.into_inner()).is_empty())
