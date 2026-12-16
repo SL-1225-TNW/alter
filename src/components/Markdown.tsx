@@ -25,6 +25,11 @@ function Markdown({ text }: { text: string }) {
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
+    for (const cell of root.querySelectorAll("td")) {
+      const text = cell.textContent?.trim() ?? "";
+      cell.classList.toggle("description-cell", text.length > 24);
+      cell.classList.toggle("measurement", text.length <= 32 && /^[+−-]?[$€£₹]?[\d.,]+(?:\s?[a-zA-Z%µ]+)?$/.test(text));
+    }
     try {
       renderMathInElement(root, {
         delimiters: [

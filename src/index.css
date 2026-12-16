@@ -383,7 +383,29 @@ input {
   line-height: inherit;
 }
 
+.prose-alter table {
+  max-width: 100%;
+  overflow-wrap: normal;
+  word-break: normal;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.prose-alter th {
+  background: var(--panel);
+}
+
+.prose-alter td.description-cell {
+  min-width: 12rem;
+}
+
+.prose-alter td.measurement {
+  white-space: nowrap;
+  text-align: end;
+}
+
 .prose-alter :is(th, td) {
+  padding: 0.45rem 0.65rem;
   text-align: start;
   vertical-align: top;
 }

@@ -31,7 +31,7 @@ const assert = require("node:assert/strict");
         "Run `npm run build` again to check the cache.",
         "```js\nconst result = await build();\nconsole.log(result);\n```",
         "> These numbers are for a local build.",
-        "| Check | Result |\n|---|---|\n| Build | Passed |\n| Tests | Passed |",
+        "| Change | Case | develop | After | Cut |\n|---|---|---|---|---|\n| Save the app marker after the build instead of before | Second build right after a fresh one | 40.6 s | 5.7 s | 86% |\n| A Python-only change no longer rebuilds both frontends | `bench update` with only Python changes | 14.6 s | 1.7 s | 88% |",
         "See [the full report](https://example.com) for details."
       ].join("\n\n")},
       {role:"user", content:"Can you compare " + "verylongfilename".repeat(7) + " as well?"}
@@ -67,6 +67,14 @@ const assert = require("node:assert/strict");
       assert.equal(stats.line,scale * 1.5);
       assert.equal(stats.headerGap,scale * 1.25);
       assert.equal(stats.firstGap,scale * 1.75);
+      const table = page.locator(".prose-alter table").first();
+      const wrapped = await table.locator("th, td.measurement").evaluateAll(cells => cells.map(cell => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return range.getBoundingClientRect().height > parseFloat(getComputedStyle(cell).lineHeight) + 1;
+      }));
+      assert.deepEqual(wrapped, Array(11).fill(false));
+      if (process.env.ALTER_READING_SHOTS) await table.screenshot({path:process.env.ALTER_READING_SHOTS+"/table"+width+".png"});
       const reply = page.locator("[data-chat-message=assistant]").first();
       await reply.scrollIntoViewIfNeeded();
       const before = await reply.boundingBox();
