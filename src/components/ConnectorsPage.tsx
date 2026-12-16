@@ -41,7 +41,7 @@ export default function ConnectorsPage({ active, connectors, onChange, browserOn
   if (editing) {
     const e = editing;
     const set = (patch: Partial<Connector>) => setEditing({ ...e, ...patch });
-    const exists = connectors.some((x) => x.id === e.id);
+    const saved = connectors.find((x) => x.id === e.id);
     const clash = !!e.name.trim() && taken(e.name, e.id);
     let validUrl = false;
     if (e.kind === "url" && e.url?.trim()) {
@@ -52,14 +52,14 @@ export default function ConnectorsPage({ active, connectors, onChange, browserOn
     const ready = !!e.name.trim() && !clash && (e.kind === "url" ? validUrl : !!e.command?.trim());
     const save = () => {
       if (!ready) return;
-      onChange(exists ? connectors.map((x) => (x.id === e.id ? e : x)) : [...connectors, e]);
+      onChange(saved ? connectors.map((x) => (x.id === e.id ? e : x)) : [...connectors, e]);
       setEditing(null);
     };
     return (
       <div>
         <div className="mb-1 flex items-center gap-2">
           <SettingsBack label="Back to connectors" onBack={() => setEditing(null)} />
-          <SettingsHeading>{exists ? "Edit connector" : "New connector"}</SettingsHeading>
+          <SettingsHeading>{saved ? "Edit connector" : "New connector"}</SettingsHeading>
         </div>
         <Row
           title="Name"
@@ -105,14 +105,14 @@ export default function ConnectorsPage({ active, connectors, onChange, browserOn
             </Row>
           </>
         )}
-        {exists && (
+        {saved && (
           <Row
             title="Delete connector"
             control={
               <button
                 onClick={async () => {
-                  if (!(await confirmDialog(`Delete the connector "${e.name}"?`))) return;
-                  onChange(connectors.filter((x) => x.id !== e.id));
+                  if (!(await confirmDialog(`Delete the connector "${saved.name}"?`))) return;
+                  onChange(connectors.filter((x) => x.id !== saved.id));
                   setEditing(null);
                 }}
                 className={`${action} text-red-400`}
@@ -127,7 +127,7 @@ export default function ConnectorsPage({ active, connectors, onChange, browserOn
             Cancel
           </button>
           <button onClick={save} disabled={!ready} className={`${action} bg-[var(--panel-2)]`}>
-            {exists ? "Save changes" : "Add connector"}
+            {saved ? "Save changes" : "Add connector"}
           </button>
         </div>
       </div>
