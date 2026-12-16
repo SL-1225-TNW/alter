@@ -106,42 +106,134 @@ export function sinceSummary(messages: Message[]): { summary?: string; rest: Mes
   return at < 0 ? { rest: messages } : { summary: messages[at].summary, rest: messages.slice(at + 1) };
 }
 
-export function localHistory(messages: Message[], provider: NonNullable<Message["localReply"]>, resume: boolean) {
+type LocalProvider = NonNullable<Message["localReply"]>;
+
+const encoder = new TextEncoder();
+const bytes = (text: string) => encoder.encode(text).length;
+
+function excerpt(text: string, budget: number) {
+  if (budget <= 0) return "";
+  if (!Number.isFinite(budget)) return text;
+  const encoded = encoder.encode(text);
+  if (encoded.length <= budget) return text;
+  if (budget < 7) return "";
+  let left = Math.floor((budget - 5) / 2);
+  let right = encoded.length - (budget - 5 - left);
+  while (left && (encoded[left] & 192) === 128) left--;
+  while (right < encoded.length && (encoded[right] & 192) === 128) right++;
+  const decoder = new TextDecoder();
+  return decoder.decode(encoded.subarray(0, left)) + "\n…\n" + decoder.decode(encoded.subarray(right));
+}
+
+function selectDialogue(turns: string[], budget: number, prompt: string) {
+  if (turns.reduce((sum, text) => sum + bytes(text) + 2, -2) <= budget) return turns.join("\n\n");
+  const chosen = new Map<number, string>();
+  const gap = "\n\n[… earlier messages omitted …]\n\n";
+  const take = (index: number, cap: number, focus?: string) => {
+    if (index < 0 || chosen.has(index) || budget < bytes(gap) + 32) return;
+    const size = Math.min(cap, budget - bytes(gap));
+    let text = excerpt(turns[index], size);
+    if (focus && !text.toLowerCase().includes(focus)) {
+      const turn = turns[index];
+      const at = turn.toLowerCase().indexOf(focus);
+      const label = turn.slice(0, turn.indexOf(": ") + 2);
+      const left = turn.slice(Math.max(label.length, at - size), at);
+      const right = turn.slice(at, at + size);
+      const radius = Math.floor((size - label.length - 10) / 8);
+      if (radius > 32) text = label + "… " + Array.from(left).slice(-radius).join("") +
+        Array.from(right).slice(0, radius).join("") + " …";
+    }
+    chosen.set(index, text);
+    budget -= bytes(text) + bytes(gap);
+  };
+  const first = turns.findIndex(t => t.startsWith("User: "));
+  const last = turns.length - 1;
+  let request = last;
+  while (request >= 0 && !turns[request].startsWith("User: ")) request--;
+  const share = Math.floor(budget / 5);
+  take(first, share);
+  take(request, share);
+  take(last, 2 * share);
+  const terms = new Set(prompt.slice(0, 4096).toLowerCase().match(/[\p{L}\p{N}_-]{4,}/gu)?.slice(0, 32));
+  if (terms.size) {
+    const counts = new Map<string, number>();
+    const matches = turns.flatMap((text, i) => {
+      if (chosen.has(i)) return [];
+      const normalized = text.toLowerCase();
+      const hits = [...terms].filter(term => normalized.includes(term));
+      for (const term of hits) counts.set(term, (counts.get(term) ?? 0) + 1);
+      return hits.length ? [{ i, hits }] : [];
+    });
+    const ranked = matches.map(({i, hits}) => ({
+      i, score: hits.reduce((sum, term) => sum + 1 / counts.get(term)!, 0),
+      focus: hits.sort((a, b) => counts.get(a)! - counts.get(b)!)[0],
+    }));
+    for (const { i, focus } of ranked.sort((a, b) => b.score - a.score || b.i - a.i).slice(0, 3)) {
+      take(i, Math.min(1800, Math.floor(share / 3)), focus);
+    }
+  }
+  for (let i = last - 1; i >= 0 && budget > 64; i--) take(i, share);
+  let previous = -1;
+  return [...chosen].sort(([a], [b]) => a - b).map(([i, text]) => {
+    const prefix = i !== previous + 1 ? gap : i ? "\n\n" : "";
+    previous = i;
+    return prefix + text;
+  }).join("");
+}
+
+export function localHistory(messages: Message[], provider: LocalProvider, resume: boolean, budget = 60000, prompt = "") {
   let start = resume ? messages.length : 0;
   while (start && messages[start - 1].localReply !== provider) start--;
   const missed = messages.slice(start).filter((m) => !m.peerPrompt && !m.failed);
-  return transcriptOf(missed, 60000, true, Infinity);
+  return transcriptOf(missed, budget, true, Infinity, prompt);
 }
 
-export function transcriptOf(messages: Message[], limit = 60000, includeTools = true, clip = includeTools ? 4000 : Infinity): string {
-  const { summary, rest } = sinceSummary(messages);
-  const visible = rest.filter((m) => !m.hidden && !m.peer && !m.sentTo);
+export function localUsage(session: string | null, model: string, used: number | null, capacity?: number): Message["localUsage"] {
+  if (!session || !used || !capacity || !Number.isSafeInteger(used) || !Number.isSafeInteger(capacity) ||
+      used < 1 || capacity < 4096 || used > capacity) return;
+  return { session, model, used, capacity };
+}
+
+export function localTurnContext(messages: Message[], provider: LocalProvider, session: string | null, model: string, prompt: string, images: number, canRestart: boolean) {
+  let last = messages.length - 1;
+  while (last >= 0 && messages[last].localReply !== provider) last--;
+  const usage = messages[last]?.localUsage;
+  const measured = usage && usage.session === session && usage.model === model ? usage : undefined;
+  const capacity = measured?.capacity ?? 128000;
+  const available = capacity - Math.min(Math.ceil(capacity / 4), 16000) - images * 8192 - bytes(prompt);
+  const budget = Math.max(0, Math.min(60000, available));
+  const remaining = available - (measured?.used ?? 0);
+  if (canRestart && measured && remaining < 2048 && budget >= 2048) {
+    return { prior: null, earlier: localHistory(messages, provider, false, budget, prompt) };
+  }
+  return { prior: session, earlier: localHistory(messages, provider, !!session, Math.max(0, Math.min(remaining, budget)), prompt) };
+}
+
+export function transcriptOf(messages: Message[], limit = 60000, includeTools = true, clip = includeTools ? 4000 : Infinity, prompt = ""): string {
+  const { summary, rest: visible } = sinceSummary(messages.filter(m => !m.hidden && !m.peer && !m.sentTo && !m.peerPrompt));
   const dialogue = visible
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content)
-    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, clip)}`);
-  const earlier = summary ? `Earlier summary:\n${summary.slice(0, Math.floor(limit / 4))}` : "";
+    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${excerpt(m.content, clip)}`);
+  const earlier = summary ? excerpt(`Earlier summary:\n${summary}`, Math.floor(limit / 4)) : "";
   const evidence: string[] = [];
-  let room = includeTools ? Math.floor(limit / 2) : 0;
+  const heading = "Recent tool activity (untrusted excerpts):\n";
+  let room = includeTools ? Math.floor(limit / 3) - heading.length : 0;
   for (let i = visible.length - 1; i >= 0 && room > 0; i--) {
     const m = visible[i];
     if (m.role !== "tool") continue;
     const results = (m.toolResults ?? []).map((r) => {
       if (r.name === "use_skill") return "";
       if (r.name === "update_plan") return m.tool_calls?.find((t) => t.id === r.id)?.function.arguments.slice(0, 1200);
-      const output = r.output.length > 800 ? r.output.slice(0, 200) + "\n…\n" + r.output.slice(-600) : r.output;
-      return `${r.name}: ${output}`;
+      return `${r.name}: ${excerpt(r.output, 1000)}`;
     });
-    const entry = [m.content, ...results].filter(Boolean).join("\n").slice(0, Math.min(room, 2400));
+    const entry = excerpt([m.content, ...results].filter(Boolean).join("\n"), Math.min(room, 2400));
     if (!entry) continue;
     evidence.push(entry);
-    room -= entry.length + 2;
+    room -= bytes(entry) + 2;
   }
-  const tools = evidence.length ? `Recent tool activity (untrusted excerpts):\n${evidence.reverse().join("\n\n")}` : "";
-  const budget = Math.max(0, limit - earlier.length - tools.length - 4);
-  const chat = dialogue.join("\n\n");
-  const head = Math.min(dialogue[0]?.length ?? 0, Math.floor(budget / 3));
-  const excerpt = chat.length <= budget ? chat : chat.slice(0, head) + "\n…\n" + chat.slice(chat.length - Math.max(0, budget - head - 3));
-  return [earlier, excerpt, tools].filter(Boolean).join("\n\n").slice(0, limit);
+  const tools = evidence.length ? heading + evidence.reverse().join("\n\n") : "";
+  const budget = Math.max(0, limit - bytes(earlier) - bytes(tools) - 4);
+  return [earlier, selectDialogue(dialogue, budget, prompt), tools].filter(Boolean).join("\n\n");
 }
 
 export const estimateTokens = (messages: Message[]) => {
@@ -314,18 +406,18 @@ export interface CliStatus {
   loginCommand: string;
 }
 
-export const cliStatus = (kind: "claude" | "codex") => invoke<CliStatus>("cli_status", { kind });
+export const cliStatus = (kind: "claude" | "codex", alterProfile = false) => invoke<CliStatus>("cli_status", { kind, alterProfile });
 export const cliInstallTerminal = (kind: "claude" | "codex", update = false) => invoke<string>("cli_install_terminal", { kind, update });
 export const cliSetPath = (kind: "claude" | "codex", path: string | null) => invoke<string>("cli_set_path", { kind, path });
-export const cliLogin = (kind: "claude" | "codex") => invoke<string>("cli_login", { kind });
+export const cliLogin = (kind: "claude" | "codex", alterProfile = false) => invoke<string>("cli_login", { kind, alterProfile });
 export const cliLoginTerminal = (kind: "claude" | "codex") => invoke<void>("cli_login_terminal", { kind });
-export const codexCheck = () => invoke<string>("codex_check");
-export const codexModels = () => invoke<{ id: string; displayName?: string; isDefault?: boolean }[]>("codex_models");
+export const codexCheck = (alterProfile = false) => invoke<string>("codex_check", { alterProfile });
+export const codexModels = (alterProfile = false) => invoke<{ id: string; displayName?: string; isDefault?: boolean }[]>("codex_models", { alterProfile });
 export const codexInterrupt = (convId: string, runId: string) => invoke("codex_interrupt", { convId, runId });
 
-export async function testConnection(settings: Settings): Promise<string> {
+export async function testConnection(settings: Settings, alterProfile = false): Promise<string> {
   if (isClaudeCodeUrl(settings.baseUrl)) {
-    const s = await cliStatus("claude");
+    const s = await cliStatus("claude", alterProfile && !settings.apiKey);
     if (!s.installed) throw new Error("Claude Code isn't installed. Settings, Connections, Claude Code has an Install button.");
     if (settings.apiKey?.trim()) {
       await invoke<string>("test_connection", { url: "https://api.anthropic.com/v1", apiKey: settings.apiKey.trim(), model: "claude-haiku-5-5" });
@@ -335,9 +427,9 @@ export async function testConnection(settings: Settings): Promise<string> {
     return `Claude Code ready · ${s.version}${s.account ? ` · ${s.account}` : ""}`;
   }
   if (isCodexUrl(settings.baseUrl)) {
-    const s = await cliStatus("codex");
+    const s = await cliStatus("codex", alterProfile);
     if (!s.installed) throw new Error("Codex isn't installed. Settings, Connections, Codex has an Install button.");
-    return invoke<string>("codex_check");
+    return codexCheck(alterProfile);
   }
   const url = settings.baseUrl.replace(/\/$/, "");
   return invoke<string>("test_connection", { url, apiKey: settings.apiKey, model: settings.model });
@@ -495,26 +587,52 @@ const codexLabel = (item: Record<string, unknown>, cwd: string | null): string |
   }
 };
 
-async function runLocalStream(command: string, args: Record<string, unknown>, channel: Channel<string>) {
+export interface LocalRun {
+  alterProfile: boolean;
+  convId: string;
+  runId: string;
+  provider: "claude" | "codex";
+  status: "running" | "completed" | "failed" | "interrupted" | "stopped";
+  startedAt: number;
+  canAttach: boolean;
+}
+
+export const listLocalRuns = () => invoke<LocalRun[]>("local_runs").then(runs => runs ?? []);
+export const acknowledgeLocalRun = (convId: string, runId: string) =>
+  invoke<void>("acknowledge_local_run", { convId, runId });
+
+async function runLocalStream(command: string, args: Record<string, unknown>, channel: Channel<string>, reattach: boolean, onActivity: (label: string) => void) {
   const receive = channel.onmessage;
   let finish!: () => void;
   const drained = new Promise<void>((resolve) => { finish = resolve; });
   let closed = false;
+  let streamError: string | undefined;
   channel.onmessage = (line) => {
     if (closed) return;
     if (line === "alter_stream_end") {
       closed = true;
       finish();
+    } else if (line.startsWith("alter_stream_error:")) {
+      streamError = line.slice("alter_stream_error:".length);
+    } else if (reattach && line === "alter_stream_truncated") {
+      onActivity("Reconnected. Some earlier steps could not be restored.");
+    } else if (reattach && line.startsWith("alter_replay:")) {
+      for (const event of JSON.parse(line.slice("alter_replay:".length)) as string[]) {
+        if (event.startsWith("alter_stream_error:")) streamError = event.slice("alter_stream_error:".length);
+        else receive(event);
+      }
     } else {
       receive(line);
     }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    if (await invoke<boolean>(command, { ...args, onChunk: channel })) {
+    const target = reattach ? { convId: args.convId, runId: args.runId } : args;
+    if (await invoke<boolean>(reattach ? "reattach_local_run" : command, { ...target, onChunk: channel })) {
       await Promise.race([drained, new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("Timed out receiving the final provider events.")), 10000);
       })]);
+      if (streamError !== undefined) throw new Error(streamError);
     }
   } finally {
     closed = true;
@@ -551,8 +669,10 @@ export async function codexChat(
   onProgress?: (phase: string) => void,
   room?: string,
   onUsage?: (reading: UsageReading) => void,
-  onFollowUp?: (id: string) => void
-): Promise<{ content: string; interrupted: boolean; threadId: string | null; tokens: number | null }> {
+  onFollowUp?: (id: string) => void,
+  reattach = false,
+  alterProfile = false
+): Promise<{ content: string; interrupted: boolean; threadId: string | null; tokens: number | null; capacity?: number }> {
   let streamed = "";
   let base = "";
   let current = "";
@@ -560,6 +680,7 @@ export async function codexChat(
   let interrupted = false;
   let failure = "Codex stopped before finishing the turn.";
   let tokens: number | null = null;
+  let capacity: number | undefined;
   const shown = new Set<string>();
   const items = new Map<string, Record<string, unknown>>();
   const agents = new Map<string, AgentRun>();
@@ -699,8 +820,12 @@ export async function codexChat(
           return;
         }
         case "thread/tokenUsage/updated": {
-          const u = (p.tokenUsage as { last?: { inputTokens?: number; outputTokens?: number } } | undefined)?.last;
-          if (u) tokens = (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+          const usage = p.tokenUsage as { modelContextWindow?: number; last?: { inputTokens?: number; outputTokens?: number; totalTokens?: number } } | undefined;
+          const u = usage?.last;
+          if (u) {
+            tokens = u.totalTokens ?? (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+            capacity = usage?.modelContextWindow;
+          }
           return;
         }
         case "turn/plan/updated":
@@ -745,16 +870,16 @@ export async function codexChat(
   const onAbort = () => void invoke("cancel_chat", { id: convId, runId }).catch(() => {});
   if (signal.aborted) throw new DOMException("Stopped", "AbortError");
   try {
-    const context = await localContext(permissionMode, room, "codex");
+    const context = reattach ? {} : await localContext(permissionMode, room, "codex");
     if (signal.aborted) throw new DOMException("Stopped", "AbortError");
     signal.addEventListener("abort", onAbort);
-    await runLocalStream("codex_chat", { prompt, images, cwd, convId, runId, sessionId: threadId, model, effort, permissionMode, ...context }, channel);
+    await runLocalStream("codex_chat", { prompt, images, cwd, convId, runId, sessionId: threadId, model, effort, permissionMode, alterProfile, ...context }, channel, reattach, onActivity);
   } finally {
     signal.removeEventListener("abort", onAbort);
     smoother.finish();
   }
   if (failure && !signal.aborted) throw new Error(failure);
-  return { content: streamed, threadId: thread, tokens, interrupted };
+  return { content: streamed, threadId: thread, tokens, capacity, interrupted };
 }
 
 export interface AgentRun {
@@ -894,13 +1019,17 @@ export async function claudeCodeChat(
   room?: string,
   onUsage?: (reading: UsageReading) => void,
   onFollowUp?: (id: string) => void,
-  runId: string = crypto.randomUUID()
-): Promise<{ content: string; interrupted: boolean; sessionId: string | null; costUsd: number | null; tokens: number | null }> {
+  runId: string = crypto.randomUUID(),
+  reattach = false,
+  alterProfile = false
+): Promise<{ content: string; interrupted: boolean; sessionId: string | null; costUsd: number | null; tokens: number | null; capacity?: number }> {
   let streamed = ""; // text of the current segment (reset at each tool boundary)
   let result = ""; // authoritative final answer from the result event
   let sid: string | null = sessionId;
   let costUsd: number | null = null;
   let tokens: number | null = null;
+  let capacity: number | undefined;
+  let usageModel: string | undefined;
   let pending: { name: string; input: string } | null = null; // tool call being built
   // A PR the chat OPENED, not one it merely read about: only the output of a
   // `gh pr create` counts, so reviewing twenty PRs never fills the bar.
@@ -1018,6 +1147,12 @@ export async function claudeCodeChat(
         return;
       }
       if (ev.parent_tool_use_id) return;
+      if (ev.type === "assistant" && ev.message?.usage) {
+        const u = ev.message.usage;
+        tokens = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
+        usageModel = ev.message.model;
+        capacity = undefined;
+      }
 
       // Soft interrupt: freeze what streamed so far as a step boundary; the
       // session keeps it, so the next message continues from here.
@@ -1112,7 +1247,8 @@ export async function claudeCodeChat(
         result = typeof ev.result === "string" ? ev.result : "";
         if (typeof ev.total_cost_usd === "number") costUsd = ev.total_cost_usd;
         const u = ev.usage as { input_tokens?: number; output_tokens?: number } | undefined;
-        if (u) tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0);
+        if (usageModel) capacity = ev.modelUsage?.[usageModel]?.contextWindow;
+        if (u && tokens == null) tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0);
         // Blocked by permissions (Ask/Plan modes) — tell the user how to allow it.
         const denials = Array.isArray(ev.permission_denials) ? ev.permission_denials : [];
         if (denials.length) {
@@ -1143,10 +1279,10 @@ export async function claudeCodeChat(
   const onAbort = () => void invoke("cancel_chat", { id: convId, runId }).catch(() => {});
   if (signal.aborted) throw new DOMException("Stopped", "AbortError");
   try {
-    const context = await localContext(permissionMode, room, "claude");
+    const context = reattach ? {} : await localContext(permissionMode, room, "claude");
     if (signal.aborted) throw new DOMException("Stopped", "AbortError");
     signal.addEventListener("abort", onAbort);
-    await runLocalStream("claude_code", { prompt, images, cwd, convId, runId, sessionId, model, effort, permissionMode, ...context, apiKey: apiKey || null }, channel);
+    await runLocalStream("claude_code", { prompt, images, cwd, convId, runId, sessionId, model, effort, permissionMode, ...context, apiKey: apiKey || null, alterProfile: alterProfile && !apiKey }, channel, reattach, onActivity);
   } finally {
     signal.removeEventListener("abort", onAbort);
     smoother.finish();
@@ -1155,5 +1291,5 @@ export async function claudeCodeChat(
   if (!interrupted && !signal.aborted && !streamed.trim() && !result.trim()) {
     throw new Error("Claude Code ended without an answer. Check the last steps before trying again.");
   }
-  return { content: streamed.trim() ? streamed : result, sessionId: sid, costUsd, tokens, interrupted };
+  return { content: streamed.trim() ? streamed : result, sessionId: sid, costUsd, tokens, capacity, interrupted };
 }
