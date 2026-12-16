@@ -1,12 +1,14 @@
 # Chat
 
-Select the chat title to change its folder or project. On wider windows the header shows the working folder when it differs from the sidebar project or the sidebar is hidden. The globe button (**Browser**) opens the agent browser alongside the conversation. Drag the left edge of Browser or Preview to change its width. Each panel remembers its width. You can also focus the divider and use the arrow keys. Double-click it or press Enter to reset. A narrow split view folds away the sidebar until you close the panel. Export is in the command palette (⌘K on Mac).
+Chat rows align with the search box whether scrollbars float over the list or take up space. Select the chat title to change its folder or project. On wider windows the header shows the working folder when it differs from the sidebar project or the sidebar is hidden. The globe button (**Browser**) opens the agent browser alongside the conversation. Drag the left edge of Browser or Preview to change its width. Each panel remembers its width. You can also focus the divider and use the arrow keys. Double-click it or press Enter to reset. A narrow split view folds away the sidebar until you close the panel. Export is in the command palette (⌘K on Mac).
 
 The model name opens connection, model, reasoning and context details. Open it with Enter to focus the first selector, or click and use Tab to reach it. The **+** menu contains attachments and scheduling. Type `/` for commands or `@` for a Claude Code session.
 
+Wide tables scroll inside the message. Timings and percentages stay together while longer descriptions wrap.
+
 Switching between Codex and Claude Code in one chat keeps each provider's own session. On your next send, Alter includes an excerpt of the dialogue that provider missed, with recent tool results (up to 60,000 characters). A new session or an older chat without a saved reply marker starts with the available chat history. The excerpt excludes hidden prompts, private peer messages and attachment data. When you switch connections in a chat with files, choose **Attach again** to select the files the new provider needs. Dismiss the reminder to continue without them.
 
-Each project keeps its own new chat draft while Alter is open. Switch back to restore your text and files. If projects share a name, the project menu and **Move to project** show the folder too. Editing a project's folder updates a new chat started from its **+** button. Existing chats keep their own working folders.
+In existing chats, unsent text survives a reload in the same window. If you were editing an earlier message, reloading restores your original draft. Files, quotes and new chat drafts stay in memory only. Each project keeps its own new chat draft while Alter is open. Switch back to restore your text and files. If projects share a name, the project menu and **Move to project** show the folder too. Editing a project's folder updates a new chat started from its **+** button. Existing chats keep their own working folders.
 
 ## Text size and navigation
 
@@ -36,7 +38,7 @@ The composer has a mode menu. It is a global setting and applies to the next tur
 
 | Mode | HTTP connections | Claude Code | Codex |
 | --- | --- | --- | --- |
-| Auto | File, web and browser tools run freely | `--permission-mode bypassPermissions`, no cards | approval `never`, full access |
+| Auto | File, web and browser tools run freely | `--permission-mode bypassPermissions`. Claude can still request approval. Alter shows the command and highlights common file deletion commands. Profiling instructions ask for fresh output folders to avoid unnecessary cleanup | approval `never`, full access |
 | Ask first | Tools run, writes confirm | `--permission-mode default`, every command or edit shows a permission card | approval `untrusted`, workspace write |
 | Plan | No actions | `--permission-mode plan` | read only |
 | Chat only | No tools | No tools | read only |
@@ -58,6 +60,10 @@ Cards appear in any mode when the model asks a question. In Chat only mode Alter
 
 If you are on another chat when a card appears, that chat is marked unread and Alter sends a notification.
 
+## Reading messages
+
+Questions and replies use the same text size and line spacing. Headings have extra space above them. Hovering shows actions and timestamps without shifting the next message.
+
 ## Quoted replies
 
 Select text in an answer to start a side chat. The reply preview fits on one line. Hover over it to read the full quote, or select **×** to remove it. If you remove the quote and leave the side chat empty, it disappears from the sidebar. A draft with a quote, text or files stays available while Alter is open.
@@ -66,17 +72,17 @@ Select text in an answer to start a side chat. The reply preview fits on one lin
 
 - **Enter** or **Send** sends text directly to a running Claude Code or Codex chat without stopping its work. A foreground command may need to finish before the model responds. If delivery is unconfirmed, check the reply before resending. Alter does not repeat it automatically.
 - **Queue** saves a follow-up when the provider cannot take it yet, including during startup, for attachments, after a model or mode change, or when another message is already queued. The current task keeps running. The queued message goes next, including after a reload. If its connection was removed, choose a replacement in that chat before delivery.
-- **Interrupt and send** interrupts the current task and delivers the first queued message. After an interruption, Alter resumes the same Claude session in a fresh process so late events from stopped agents cannot finish the new message. Remove a queued message with ×.
+- **Interrupt and send** is unavailable while background tasks run or for an automatic PR fix. Otherwise it interrupts the current task and delivers the first queued message. After an interruption, Alter resumes the same Claude session in a fresh process so late events from stopped agents cannot finish the new message. Remove a queued message with ×.
 - **Stop** or **Esc** in the composer stops the turn, dismisses pending questions and clears that chat's queue.
 
 ## Long jobs
 
-A chat keeps running when you switch to another chat or hide the window.
+A chat keeps running when you switch to another chat or hide the window. Alter tracks individual Claude research agents as well as the background task list so an early answer can arrive before both reports.
 
 - The composer shows the current action, step count and elapsed time. It flags a minute without a visible update and distinguishes questions and approvals from active work.
-- Choose **Tasks** in the chat header to show or hide background commands and agents on the right. It stays closed until you open it. Select a task for its latest step or result. Drag the left edge to resize. Use **×** beside a finished task to remove it, or **Clear** beside Completed, Failed or Stopped to clear that group. Running tasks and chat messages stay intact. Each chat keeps its own list until the next agent turn or app restart.
+- The number beside **Tasks** counts only running work. It disappears when all tasks finish. Choose **Tasks** in the chat header to show or hide background commands and agents on the right. It stays closed until you open it. Select a task for its latest step or result. Drag the left edge to resize. Use **×** beside a finished task to remove it, or **Clear** beside Completed, Failed or Stopped to clear that group. Running tasks and chat messages stay intact. Each chat keeps its own list until the next agent turn or app restart.
 - The sidebar shows the current step and elapsed time as soon as a chat starts. Press Enter in search to open the first match. Press F2 on a chat to rename it. Use arrow keys in the chat menu and Escape to close it.
-- Select **Show steps** during a run or the step count after completion to inspect activity, newest first. The live status above the composer tracks the current action. Preparing a tool call or receiving output can update that status without adding a step. The list remains available after completion. Select **Show earlier steps** for another 50 entries.
+- Progress messages stay in the chat when the next command runs. While agents work, the chat shows their current activity and how many have finished. Select **Show steps** during a run or the step count after completion to inspect activity, newest first. The live status above the composer tracks the current action. Preparing a tool call or receiving output can update that status without adding a step. The list remains available after completion. Select **Show earlier steps** for another 50 entries.
 - Steps from connectors read as `<connector>: <tool>`. Browser steps read as plain actions: open, click, type, screenshot, read the page.
 - When it finishes and you are not looking at that chat, the chat is marked unread, and if it ran for 20 seconds or more Alter sends a notification with how long it took. Mute a chat from its row menu to stop the notification.
 
@@ -85,6 +91,14 @@ A chat keeps running when you switch to another chat or hide the window.
 Send becomes available when the file finishes loading. Other chats remain available while you wait. An attached image travels with its caption, including on a queued send, edit or retry. If Alter cannot load a saved image, it asks you to reattach it. Earlier images remain visible in the chat, but follow-up requests send the earlier message text without resending its image. Attach the image again when you want the model to inspect it in a later turn.
 
 ## Long runs
+
+The sidebar shows when a chat needs approval or an answer. Collapsed groups show **Needs input**. A stopped or failed chat no longer sends a success notification. Stop also works while Alter prepares a Claude or Codex connection.
+
+The task count includes independent jobs. A foreground command inside a Claude agent appears as a step on that agent. If the command checks the system load in a loop before a benchmark, Alter shows what the agent is waiting for.
+
+When Claude Code or Codex stops at a confirmed five-hour limit with a reset time, Alter schedules one attempt to continue the task in the same chat. Leave Alter running or reopen it within an hour after the reset. You can cancel the scheduled message with **×**. Sending a new request or changing the connection, model or working folder cancels the retry. Changing the global permission mode pauses the retry until you switch back within that hour. Other chats can stay active.
+
+If the provider doesn't give a reliable reset time or the retry hits another limit, use **Resume task** or **Retry** once you have capacity. Alter won't automatically retry weekly limits, routines or messages between agents.
 
 The status line and sidebar show short actions such as “Running a command”. Click the task name or running task count above the composer to open or close task details. The timer shows total elapsed time. Alter asks agents to batch file searches. If Claude exits while another process keeps its output open, the chat reports the interruption so you can resume. Expand the activity summary in chat to see the individual steps and command excerpts.
 
@@ -133,7 +147,8 @@ Pinned chats and routines appear above projects. Long chat titles stay on one li
 
 Skills live in Settings, under Customize. The command palette (Cmd K, Open skills) also opens that page.
 
-- A skill is a name, a one line description and instructions. The model sees names and descriptions, and the full instructions load when a request matches or when you type `/<name> args`.
+- A skill is a name, a one line description and instructions. The model sees names and descriptions, and the full instructions load when a request matches or when you type `/<name> args`. Quoted replies, retries and edits use the saved instructions too. The chat shows your command and any quote.
+- Type `/` after a space or newline to find a skill inside a draft. Selecting it puts the command first and keeps the draft as its arguments. Escape closes the menu without changing your text. Shift+Enter adds a line break even while the menu is open.
 - Built-in commands keep their names. A saved or imported skill called Usage gets `/usage-skill`, leaving `/usage` available for the usage window. Settings shows the command beside the skill if it differs from the name. If two imported skills share a name, the second includes its folder name.
 - Claude Code's own skills in `~/.claude/skills` and `~/.claude/commands` also appear in the slash menu and pass through to the CLI unchanged.
 - **Import skills** in Settings, Skills: from `~/.claude/skills` (copies, originals untouched) or from a SKILL.md file. A skill with the same name is not imported twice.
@@ -155,7 +170,7 @@ Each chat row has a ⋮ menu: Pin, Rename, Mute notifications, Move to project, 
 
 ## Routines
 
-Settings, Routines. A routine is a name, a prompt, a schedule and the connection it runs on. Enter intervals in whole minutes. Routine, skill and connector drafts survive tab switches until you close Settings.
+Settings, Routines. A routine is a name, a prompt, a schedule and the connection it runs on. Choose a connection under **Run on**. **Fill in** uses that connection to turn your description into a schedule, even when a different chat is open. Enter intervals in whole minutes. Routine, skill and connector drafts survive tab switches until you close Settings.
 
 - Schedule a run every N minutes, daily at a time, or weekly on selected days at a time. Weekly schedules require at least one day.
 - Routines with the same name get numbers in Settings and the sidebar. Settings also shows their instructions so you can check which one to run. The last run time updates after a manual or scheduled run.
@@ -194,7 +209,7 @@ Settings, General, Agent browser (on by default). A real browser window that cha
 
 The globe button (**Browser**) in the chat header shows the agent browser next to the chat, so you can watch and step in without switching windows. It also opens by itself the first time the chat you are looking at starts a browser step, unless you closed it.
 
-- The pane shows the browser's front tab with back, forward, reload and an address bar. It refreshes right after you interact, checks more often for a second to catch delayed changes, then returns to one check per second. Enter a URL, a local preview such as `localhost:3000`, or a Google search. Escape cancels an address edit.
+- The pane shows the browser's front tab with back, forward, reload and an address bar. It refreshes right after you interact, checks more often for a second to catch delayed changes, then returns to one check per second. Enter a URL, a local preview such as `localhost:3000`, or a Google search. If a navigation fails, **Edit address** restores what you typed so you can correct it. Escape cancels an address edit.
 - Click the picture to click the page. Click once, then type: letters, Enter, Backspace, Tab, arrows and Cmd V or Ctrl V go to the page. Shift Tab moves focus out of the page. Scroll over the page or an inner list with the wheel.
 - **Open in browser** opens the current page in your default browser, such as Brave. The agent keeps using its own browser. Click × or the globe button again to close it. If a chat is still running, the browser stays until that chat is done. Alter also closes it after 2 minutes with no chat running, and always when you quit.
 - When the browser is not running the pane offers **Start browser** to browse directly inside Alter.
@@ -207,6 +222,7 @@ Settings, Connectors. MCP servers that give Claude Code and Codex chats extra to
 - **Browser** is built in, on the same switch as the agent browser above.
 - **Add a connector** with one of: a command Alter starts (command, arguments separated by spaces with quotes around one that has a space, and `KEY=value` lines for environment), or a remote URL.
 - Names must be unique and `browser` is reserved. The tools show up to the model under the name.
+- When deleting a connector, the confirmation shows its saved name, even if you have typed a new name without saving it.
 - Each connector has an on/off switch. The change applies to the next message in any chat, because a changed connector list restarts that chat's Claude Code process (the session resumes).
 - How they are passed: Claude Code gets a temporary `--mcp-config` file in the system temp folder, Codex gets `-c mcp_servers.<name>...` overrides. API connections do not use connectors.
 - **Already in Claude Code** lists the servers in `~/.claude.json`. Claude Code loads those on its own, so they are shown, not edited. Use `claude mcp` in Terminal for them.
@@ -235,7 +251,11 @@ When a reply mentions the path of an image (`png jpg jpeg gif webp svg`) or a vi
 
 ## PR chips
 
-A PR a chat opened shows as a chip above the composer with its checks and open review threads. **Auto-fix CI & address comments** sends the fix request into that same chat, so the agent keeps everything it knew when it made the PR. If the chat is busy, the request waits in its queue. It runs once per head commit, so its own push does not trigger it again. The chips are checked every 45 seconds while that chat is open.
+Click **×** to hide a pull request immediately in this chat. The remaining rows and count update even while GitHub is loading. The pull request stays open on GitHub if it was open before.
+
+**Auto-fix CI & address comments** watches an open PR in the chat where you enabled it. Alter checks again 45 seconds after each poll while the app is running, even if you switch chats. It looks for failed checks, review requests for changes, new discussion comments and replies on unresolved threads. It ignores your own comments. Each poll reads up to the latest 100 discussions, reviews and threads per PR. If several chats share an older watch, select **Use this chat for Auto-fix** to choose where fixes run.
+
+New feedback can trigger another pass on the same commit. While the chat is busy, Alter groups pending work for that PR into one queue entry. You can still send a normal follow-up during research. Hide a PR to stop monitoring it in that chat. Remove a pending fix with **×**.
 
 ## Tools for HTTP models
 

@@ -43,7 +43,7 @@ export interface PlanItem {
 export interface Conversation {
   bridge?: { room: string; other: string };
   followUps?: { id: string; runId: string; text: string; quote?: string; createdAt: number; uncertain?: boolean }[];
-  queue?: { text: string; quote?: string; display?: string; attachments?: Attachment[] }[];
+  queue?: { autoFixPr?: string; text: string; quote?: string; display?: string; attachments?: Attachment[] }[];
   id: string;
   title: string;
   messages: Message[];
@@ -71,6 +71,7 @@ export interface Conversation {
 }
 
 export interface Scheduled {
+  resume?: { folder?: string; projectId?: string; connection: string; model: string; userAt: number; mode: Settings["mode"] };
   id: string;
   convId: string;
   text: string;
@@ -90,6 +91,12 @@ export function whenLabel(at: number): string {
 
 export function limitResetAt(text: string, now = Date.now()): number | null {
   if (!/limit/i.test(text)) return null;
+  const zone = text.trim().match(/\(([^()]+)\)$/)?.[1];
+  if (zone) {
+    try {
+      if (Intl.DateTimeFormat(undefined, { timeZone: zone }).resolvedOptions().timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone) return null;
+    } catch { return null; }
+  }
   const m = text.match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
   if (!m) return null;
   let h = Number(m[1]) % 12;
@@ -432,6 +439,11 @@ export const storage = {
   loadConversations: () => fileChats,
   saveConversations: saveChatsFile,
   retryChatSave: flushChats,
+  async saveBeforeRestart() {
+    for (let i = 0; chatWriting && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    await flushChats();
+    if (chatWriting || chatPending) throw new Error("Chats are still saving. Try again in a moment.");
+  },
   loadMemories: () => load<MemoryItem[]>("alter.memories", []),
   saveMemories: (m: MemoryItem[]) => save("alter.memories", m),
   loadRoutines: () => load<Routine[]>("alter.routines", []),

@@ -11,7 +11,7 @@ const MODE_NOTES: Record<Mode, string> = {
 
 export const ALTER_IDENTITY =
   "You are Alter, a desktop AI companion app created by Ejaaz. Your identity is Alter: when asked who you are, who made you, or what you are, say you are Alter, built by Ejaaz. You run on a configurable underlying engine and model, and you may name them when asked what powers you, but you never introduce yourself as that engine, its provider, or a CLI. Your name and creator are always Alter and Ejaaz." +
-  " For longer tasks, give progress updates at meaningful milestones. Before slow commands, briefly explain what you are checking. Batch repository searches into a single pass over relevant source files instead of running a recursive search per symbol. If a scan is slow, narrow it before repeating it. Name the concrete finding or result and the next action. When waiting on a check, identify it and its latest known state. A progress update is not a final answer. In the final answer, lead with the outcome, explain what changed and why, give relevant paths or links and verification results, and identify any remaining blocker. Distinguish local changes, pushed commits, and passing checks. Never claim a result you have not observed.";
+  " For longer tasks, give brief visible progress updates at meaningful milestones and roughly once a minute when work changes. During parallel research, report each agent’s findings as they arrive and say what remains. Do not wait for a status request or invent progress. Before slow commands, briefly explain what you are checking. Give shell commands a short plain-language description of their purpose and any file changes. For profiling and benchmarks use a fresh unique output directory per run (mktemp -d or equivalent). Never clear an existing folder to prepare a run. Pass these instructions to any delegated agents. Batch repository searches into a single pass over relevant source files instead of running a recursive search per symbol. If a scan is slow, narrow it before repeating it. Name the concrete finding or result and the next action. When waiting on a check, identify it and its latest known state. A progress update is not a final answer. In the final answer, lead with the outcome, explain what changed and why, give relevant paths or links and verification results, and identify any remaining blocker. Distinguish local changes, pushed commits, and passing checks. Never claim a result you have not observed.";
 
 let chatMcp: Record<string, unknown> = {};
 export function setChatMcp(m: Record<string, unknown>) {
@@ -742,11 +742,13 @@ export async function codexChat(
     }
   };
 
-  const onAbort = () => void invoke("cancel_chat", { id: convId }).catch(() => {});
+  const onAbort = () => void invoke("cancel_chat", { id: convId, runId }).catch(() => {});
   if (signal.aborted) throw new DOMException("Stopped", "AbortError");
-  signal.addEventListener("abort", onAbort);
   try {
-    await runLocalStream("codex_chat", { prompt, images, cwd, convId, runId, sessionId: threadId, model, effort, permissionMode, ...await localContext(permissionMode, room, "codex") }, channel);
+    const context = await localContext(permissionMode, room, "codex");
+    if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+    signal.addEventListener("abort", onAbort);
+    await runLocalStream("codex_chat", { prompt, images, cwd, convId, runId, sessionId: threadId, model, effort, permissionMode, ...context }, channel);
   } finally {
     signal.removeEventListener("abort", onAbort);
     smoother.finish();
@@ -766,8 +768,19 @@ export interface AgentRun {
   summary?: string;
 }
 
+export const limitNotice = /(?:^|\n\n)You['’]ve hit your (?:5-hour|weekly|session|usage) limit\s*[·•-]\s*resets? [^\n]+$/i;
+
 const agentStatus = (s: unknown): AgentRun["status"] =>
-  s === "completed" ? "completed" : s === "failed" || s === "error" ? "failed" : s === "killed" || s === "stopped" || s === "cancelled" ? "stopped" : "running";
+  s === "completed" ? "completed" : s === "failed" || s === "error" ? "failed" : s === "killed" || s === "stopped" || s === "cancelled" || s === "canceled" ? "stopped" : "running";
+
+function agentStep(description: unknown): string {
+  const step = String(description ?? "").replace(/^Running\s+/, "");
+  if (/\b(?:for|while|until)\b/.test(step) && /\bsleep\s+\d/.test(step)) {
+    if (/\b(?:vm\.loadavg|loadavg)\b/.test(step)) return "Waiting for system load to drop";
+    return "Waiting for a condition";
+  }
+  return step;
+}
 
 export interface AskQuestion {
   id?: string;
@@ -895,6 +908,7 @@ export async function claudeCodeChat(
   let interrupted = false;
   let failure = "Claude Code stopped before finishing the turn.";
   const smoother = makeSmoother(onDelta);
+  const foreground = new Map<string, { parent: string; step: string }>();
   const agents = new Map<string, AgentRun>();
 
   const channel = new Channel<string>();
@@ -918,7 +932,10 @@ export async function claudeCodeChat(
         const windows = ev.rate_limit_info?.unifiedWindows;
         const window = (w: { utilization?: number; resetsAt?: number } | undefined) =>
           typeof w?.utilization === "number" ? usageWindow(w.utilization * 100, w.resetsAt) : undefined;
-        const session = window(windows?.five_hour);
+        const info = ev.rate_limit_info;
+        const session = info?.status === "rejected" && info.rateLimitType === "five_hour"
+          ? usageWindow(100, info.resetsAt ?? windows?.five_hour?.resetsAt)
+          : window(windows?.five_hour);
         const weekly = window(windows?.seven_day);
         if (session || weekly) onUsage?.({ readAt: Date.now(), session, weekly });
         return;
@@ -945,6 +962,30 @@ export async function claudeCodeChat(
       }
 
       if (ev.type === "system" && typeof ev.subtype === "string" && ev.subtype.startsWith("task_") && ev.task_id) {
+        const child = foreground.get(ev.task_id);
+        if (child) {
+          if (ev.subtype === "task_notification" || (ev.subtype === "task_updated" && agentStatus(ev.patch?.status) !== "running")) {
+            const parent = agents.get(child.parent);
+            if (parent && parent.step === child.step) {
+              parent.step = "Working";
+              onAgents?.([...agents.values()].map(x => ({ ...x })));
+            }
+            foreground.delete(ev.task_id);
+          }
+          return;
+        }
+        if (ev.subtype === "task_started" && ev.task_type === "local_bash" && ev.is_backgrounded === false && ev.parent_task_id) {
+          const parent = agents.get(ev.parent_task_id);
+          if (parent) {
+            const step = agentStep(ev.description);
+            foreground.set(ev.task_id, { parent: parent.id, step });
+            if (parent.status === "running" && step) {
+              parent.step = step;
+              onAgents?.([...agents.values()].map(x => ({ ...x })));
+            }
+            return;
+          }
+        }
         const a: AgentRun = agents.get(ev.task_id) ?? { id: String(ev.task_id), desc: "", type: "", status: "running" };
         if (ev.subtype === "task_started") {
           a.desc = String(ev.description ?? a.desc);
@@ -952,10 +993,10 @@ export async function claudeCodeChat(
           a.backgroundTask = !a.type && ev.task_type !== "local_agent";
           if (a.backgroundTask) a.desc = compactCommand(a.desc, cwd);
         } else if (ev.subtype === "task_progress") {
-          a.step = String(ev.description ?? "").replace(/^Running\s+/, "");
+          a.step = agentStep(ev.description);
           if (typeof ev.usage?.tool_uses === "number") a.tools = ev.usage.tool_uses;
         } else if (ev.subtype === "task_updated" && ev.patch?.status) {
-          a.status = agentStatus(ev.patch.status);
+          if (a.status === "running") a.status = agentStatus(ev.patch.status);
         } else if (ev.subtype === "task_notification") {
           a.status = agentStatus(ev.status);
           if (typeof ev.summary === "string") a.summary = a.backgroundTask ? compactCommand(ev.summary, cwd) : ev.summary;
@@ -1083,7 +1124,11 @@ export async function claudeCodeChat(
             `🔒 Claude needs permission to run: ${what}\n\n` +
             `Switch the mode to **Auto** (bottom-left) to let it act freely, then resend.`;
         }
-        if ((!streamed || denials.length) && !interrupted) {
+        if (limitNotice.test(result.trim()) && streamed && streamed.trim() !== result.trim()) {
+          const partial = streamed.trimEnd();
+          streamed = result.startsWith(partial) ? result : partial + "\n\n" + result;
+          smoother.push(streamed);
+        } else if ((!streamed || denials.length) && !interrupted) {
           streamed = result;
           smoother.push(streamed);
         }
@@ -1093,11 +1138,13 @@ export async function claudeCodeChat(
     }
   };
 
-  const onAbort = () => void invoke("cancel_chat", { id: convId }).catch(() => {});
+  const onAbort = () => void invoke("cancel_chat", { id: convId, runId }).catch(() => {});
   if (signal.aborted) throw new DOMException("Stopped", "AbortError");
-  signal.addEventListener("abort", onAbort);
   try {
-    await runLocalStream("claude_code", { prompt, images, cwd, convId, runId, sessionId, model, effort, permissionMode, ...await localContext(permissionMode, room, "claude"), apiKey: apiKey || null }, channel);
+    const context = await localContext(permissionMode, room, "claude");
+    if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+    signal.addEventListener("abort", onAbort);
+    await runLocalStream("claude_code", { prompt, images, cwd, convId, runId, sessionId, model, effort, permissionMode, ...context, apiKey: apiKey || null }, channel);
   } finally {
     signal.removeEventListener("abort", onAbort);
     smoother.finish();

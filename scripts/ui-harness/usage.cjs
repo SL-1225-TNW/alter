@@ -18,6 +18,7 @@ const assert = require("node:assert/strict");
     page.setDefaultTimeout(6000);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
+    await page.clock.install({ time: new Date() });
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
     const entry = event => [5, JSON.stringify(event)];
     const replay = {
@@ -98,6 +99,17 @@ const assert = require("node:assert/strict");
     assert.deepEqual(log.filter(x => ["codex_chat", "claude_code", "stream_chat"].includes(x)), ["claude_code", "codex_chat"]);
     await page.reload();
     await check("Weekly report draft", ["Claude Code", "12% used", "18% used", "Read "], ["Codex", "37% used"]);
+    await send("/usage");
+    await dialog.getByText(/12% used/).waitFor();
+    const expired = "Reset. Waiting for a new reading.";
+    await page.clock.fastForward("01:00:00");
+    await dialog.getByText(expired, { exact: true }).waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /12% used/);
+    assert.match(await dialog.innerText(), /18% used/);
+    assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await check("Fix the login redirect", [expired, "No reading yet"], ["37% used", "Resets"]);
     assert.deepEqual(errors, []);
     console.log("Passed usage readings, reset times, keyboard dismissal, chat isolation and keeping readings after a restart.");
   } finally {

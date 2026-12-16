@@ -19,13 +19,16 @@ export interface PrMeta {
   ciPassed: number;
   ciTotal: number;
   threads: number;
+  events: string[];
+  feedbackOk: boolean;
 }
 
 interface Watch {
   autoFix?: boolean;
   autoMerge?: boolean;
   autoArchive?: boolean;
-  fixedSha?: string;
+  chatId?: string;
+  handled?: string[];
 }
 
 const CI_DOT: Record<string, string> = {
@@ -67,63 +70,89 @@ const loadWatch = (): Record<string, Watch> => {
   }
 };
 
+export function usePrMonitor(
+  keys: string[],
+  chatId: string | null,
+  chats: { id: string; prs?: string[]; prsHidden?: string[] }[],
+  enqueue: (id: string, pr: PrMeta) => void,
+  dismiss: (key: string) => void,
+) {
+  const [metas, setMetas] = useState<PrMeta[]>([]);
+  const [watch, setWatch] = useState<Record<string, Watch>>(loadWatch);
+  const ref = useRef(watch);
+  const setFlag = (key: string, patch: Watch) => {
+    const next = { ...ref.current, [key]: { ...ref.current[key], ...patch } };
+    ref.current = next;
+    setWatch(next);
+    try {
+      localStorage.setItem("alter.prWatch", JSON.stringify(next));
+    } catch (err) {
+      console.warn("Could not save PR monitoring preferences", err);
+    }
+  };
+  const owners = new Map<string, string>();
+  for (const [key, w] of Object.entries(watch)) {
+    if (!w.autoFix) continue;
+    const matches = chats.filter(c => !c.prsHidden?.includes(key) &&
+      (w.chatId ? c.id === w.chatId : c.prs?.includes(key)));
+    if (matches.length === 1) owners.set(key, matches[0].id);
+    else if (!w.chatId && matches.length === 0 && chatId && keys.includes(key)) owners.set(key, chatId);
+  }
+  const callbacks = useRef({ enqueue, dismiss, owners, keys });
+  callbacks.current = { enqueue, dismiss, owners, keys };
+  const refs = [...new Set([...owners.keys(), ...keys])];
+  useEffect(() => {
+    let live = true;
+    let timer: number;
+    const poll = async () => {
+      for (let i = 0; live && i < refs.length; i += 12) {
+        const batch = refs.slice(i, i + 12);
+        const rows = await invoke<PrMeta[]>("pr_meta", { refs: batch }).catch(() => null);
+        if (!live || !rows) continue;
+        setMetas(old => {
+          const byKey = new Map([...old, ...rows].map(p => [p.key, p]));
+          return refs.flatMap(key => byKey.get(key) ?? []);
+        });
+        for (const p of rows) {
+          const w = ref.current[p.key];
+          if (!w) continue;
+          const current = callbacks.current;
+          if (p.state !== "OPEN") {
+            if (w.autoArchive && current.keys.includes(p.key)) current.dismiss(p.key);
+            if (w.autoFix) setFlag(p.key, { autoFix: false, handled: [] });
+            continue;
+          }
+          const owner = current.owners.get(p.key);
+          if (!owner || !w.autoFix) continue;
+          const seen = new Set(w.handled);
+          if (!p.events?.some(event => !seen.has(event))) continue;
+          current.enqueue(owner, p);
+          setFlag(p.key, { chatId: owner, handled: [...new Set([...seen, ...p.events])].slice(-600) });
+        }
+      }
+      if (live && refs.length) timer = window.setTimeout(poll, 45000);
+    };
+    void poll();
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [refs.join(","), [...owners.keys()].join(",")]);
+  return { metas, watch, setFlag, chatId, owners };
+}
+
 export default function PrChips({
-  keys,
-  onDismiss,
-  onFixComments,
+  keys, onDismiss, onFixComments, monitor,
 }: {
   keys: string[];
   onDismiss: (key: string) => void;
   onFixComments: (pr: PrMeta) => void;
+  monitor: ReturnType<typeof usePrMonitor>;
 }) {
-  const [metas, setMetas] = useState<PrMeta[]>([]);
+  const { metas, watch, setFlag, chatId } = monitor;
   const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const [watch, setWatch] = useState<Record<string, Watch>>(loadWatch);
   const [mergeErr, setMergeErr] = useState<Record<string, string>>({});
-  // The poll reads these, and a stale closure would re-fire a fix that already ran.
-  const watchRef = useRef(watch);
-  watchRef.current = watch;
-  const fixRef = useRef(onFixComments);
-  fixRef.current = onFixComments;
-
-  const setFlag = (key: string, patch: Watch) =>
-    setWatch((prev) => {
-      const next = { ...prev, [key]: { ...prev[key], ...patch } };
-      localStorage.setItem("alter.prWatch", JSON.stringify(next));
-      return next;
-    });
-
-  useEffect(() => {
-    if (!keys.length) return setMetas([]);
-    let live = true;
-    const load = async () => {
-      const rows = (await invoke<PrMeta[]>("pr_meta", { refs: keys }).catch(() => [])) as PrMeta[];
-      if (!live) return;
-      setMetas(rows);
-      for (const p of rows) {
-        const w = watchRef.current[p.key] ?? {};
-        // Archive first: a merged PR has nothing left to fix.
-        if (w.autoArchive && (p.state === "MERGED" || p.state === "CLOSED")) {
-          onDismiss(p.key);
-          continue;
-        }
-        // One run per head commit, so a fix that pushes cannot trigger itself again.
-        const needsWork = p.ci === "failing" || p.threads > 0;
-        if (w.autoFix && needsWork && w.fixedSha !== p.headSha && p.state === "OPEN") {
-          setFlag(p.key, { fixedSha: p.headSha });
-          fixRef.current(p);
-        }
-      }
-    };
-    void load();
-    // Checks move on their own, so keep the dot honest while any run is open.
-    const t = setInterval(load, 45000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [keys.join(",")]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,9 +161,11 @@ export default function PrChips({
     return () => window.removeEventListener("click", close);
   }, [open]);
 
-  if (!metas.length) return null;
-  const visible = expanded ? metas : metas.slice(-2);
-  const hidden = metas.length - visible.length;
+  const byKey = new Map(metas.map(p => [p.key, p]));
+  const current = keys.flatMap(key => byKey.get(key) ?? []);
+  if (!current.length) return null;
+  const visible = expanded ? current : current.slice(-2);
+  const hidden = current.length - visible.length;
 
   return (
     <div className="mb-2 flex flex-col gap-1.5">
@@ -213,6 +244,12 @@ export default function PrChips({
                   <span className="flex-1">{CI_LABEL[p.ci]}</span>
                   {p.ciTotal > 0 && <span className="tabular-nums text-[var(--txt-faint)]">{p.ciTotal}</span>}
                 </div>
+                {w.autoFix && !w.chatId && !monitor.owners.has(p.key) && (
+                  <button className="px-2 text-xs text-amber-500" onClick={() => chatId && setFlag(p.key, { chatId })}>
+                    Use this chat for Auto-fix
+                  </button>
+                )}
+                {p.feedbackOk === false && <p className="px-2 text-xs text-amber-500">Couldn’t load comments. Retrying automatically.</p>}
                 {p.threads > 0 && (
                   <button
                     onClick={() => {
@@ -240,9 +277,12 @@ export default function PrChips({
                   >
                     <input
                       type="checkbox"
+                      disabled={flag === "autoFix" && !chatId}
                       checked={!!w[flag]}
                       onChange={(e) => {
-                        setFlag(p.key, { [flag]: e.target.checked });
+                        setFlag(p.key, flag === "autoFix"
+                          ? { autoFix: e.target.checked, chatId: chatId ?? undefined }
+                          : { [flag]: e.target.checked });
                         // GitHub owns the merge queue: turning the toggle on hands
                         // it the PR, so Alter never polls to merge.
                         if (flag === "autoMerge") {
@@ -265,7 +305,7 @@ export default function PrChips({
           </div>
         );
       })}
-      {(hidden > 0 || expanded) && (
+      {current.length > 2 && (
         <button
           onClick={() => setExpanded(!expanded)}
           className="w-fit text-[0.8125rem] text-[var(--txt-faint)] hover:text-[var(--txt)]"

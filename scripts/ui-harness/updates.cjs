@@ -34,6 +34,7 @@ const assert = require("node:assert/strict");
         if (cmd === "plugin:event|listen" && args.event === "alter://update") {
           window.statusUpdate = (phase, text) => callbacks.get(args.handler)({ payload: { phase, text } });
         }
+        if (cmd === "force_update") return;
         if (cmd === "update_now") {
           window.statusUpdate("downloading", "Downloading the update.");
           return "Checking for a new version.";
@@ -63,7 +64,12 @@ const assert = require("node:assert/strict");
     await button("Downloading…").waitFor();
     assert.equal(await button("Downloading…").isDisabled(), true);
     await page.evaluate(() => window.statusUpdate("ready", "Waiting for work."));
-    await button("Waiting…").waitFor();
+    await button("Force update").click();
+    await button("Cancel").click();
+    assert.ok(!await page.evaluate(() => window.__HARNESS_LOG__.includes("force_update")));
+    await button("Force update").click();
+    await button("Stop and update").click();
+    await page.waitForFunction(() => window.__HARNESS_LOG__.includes("force_update"));
     await page.evaluate(() => window.statusUpdate("installing", "Installing the update."));
     await button("Installing…").waitFor();
     await page.evaluate(() => window.statusUpdate("error", "Update failed."));

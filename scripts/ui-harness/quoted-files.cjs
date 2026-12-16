@@ -21,6 +21,7 @@ const assert = require("node:assert/strict");
       const response = await route.fetch();
       const body = (await response.text()).replace("const CHATS =", `
         window.requests = [];
+        localStorage.setItem("alter.skills", JSON.stringify([{ id: "daily", name: "Daily notes", description: "", instructions: "Write three bullets" }]));
         window.__HARNESS_CHATS__[0].messages = [
           { role: "user", content: "Check the redirect." },
           { role: "assistant", content: ${JSON.stringify(original)} },
@@ -29,7 +30,7 @@ const assert = require("node:assert/strict");
           log.push(cmd);
           if (cmd === "stream_chat") {
             requests.push(JSON.parse(args.body).messages.at(-1).content);
-            if (requests.length === 1) throw "HTTP 400: The request failed.";
+            if (requests.length === 1 || requests.length === 4) throw "HTTP 400: The request failed.";
           }
         `);
       await route.fulfill({ response, body });
@@ -67,6 +68,26 @@ const assert = require("node:assert/strict");
     assert.ok(sent.startsWith("> " + original));
     assert.ok(sent.includes(limit));
     assert.ok(sent.endsWith("a".repeat(200000)));
+    await select();
+    await box.fill("summarize /dai");
+    await box.press("Tab");
+    await box.press("Enter");
+    await button("Retry").click();
+    await button("Send message").waitFor();
+    const [first, retry] = await page.evaluate(() => window.requests.slice(3));
+    assert.equal(first, retry);
+    assert.ok(first.startsWith("> " + original + "\n\n"));
+    assert.match(first, /Write three bullets\n\nRequest: summarize$/);
+    await last.getByText(original, { exact: true }).waitFor();
+    assert.ok((await last.textContent()).includes("/daily-notes summarize"));
+    await box.fill("Draft to keep");
+    await last.getByRole("button", { name: "Edit message" }).click();
+    await box.fill("/daily-notes revise");
+    await box.press("Enter");
+    await button("Send message").waitFor();
+    assert.equal(await box.inputValue(), "Draft to keep");
+    assert.equal(await button("Cancel").count(), 0);
+    assert.equal(await page.evaluate(() => window.requests.at(-1)), first.replace(/summarize$/, "revise"));
     console.log("Passed quoted retry, file-only reply and excerpt notice checks.");
   } finally {
     await browser?.close();

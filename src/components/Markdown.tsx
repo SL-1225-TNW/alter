@@ -25,6 +25,11 @@ function Markdown({ text }: { text: string }) {
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
+    for (const cell of root.querySelectorAll("td")) {
+      const text = cell.textContent?.trim() ?? "";
+      cell.classList.toggle("description-cell", text.length > 24);
+      cell.classList.toggle("measurement", text.length <= 32 && /^[+−-]?[$€£₹]?[\d.,]+(?:\s?[a-zA-Z%µ]+)?$/.test(text));
+    }
     try {
       renderMathInElement(root, {
         delimiters: [
@@ -46,7 +51,7 @@ function Markdown({ text }: { text: string }) {
       const pre = el.parentElement;
       if (!pre || pre.parentElement?.classList.contains("code-box")) return;
       const box = document.createElement("div");
-      box.className = "code-box my-2 overflow-hidden rounded-lg bg-[var(--code-bg)]";
+      box.className = "code-box overflow-hidden rounded-lg bg-[var(--code-bg)]";
       const head = document.createElement("div");
       head.className = "flex items-center justify-between px-3 pt-1.5 text-xs text-[var(--txt-faint)]";
       const lang = document.createElement("span");
@@ -79,7 +84,7 @@ function Markdown({ text }: { text: string }) {
   return (
     <div
       ref={ref}
-      className="prose-alter text-sm leading-[1.55] [&_pre]:text-[0.8125rem] [&_pre]:leading-[1.55] break-words [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--code-bg)] [&_pre]:p-3 [&_code]:font-mono [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-[var(--input)] [&_:not(pre)>code]:text-[var(--txt)] [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-[0.9em] [&_a]:text-indigo-400 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-[1rem] [&_h2]:font-semibold [&_h3]:font-semibold [&_p]:my-2 [&_li]:my-0.5 [&_table]:block [&_table]:overflow-x-auto [&_th]:border [&_th]:border-[var(--bd)] [&_th]:px-2 [&_th]:py-1 [&_td]:border [&_td]:border-[var(--bd)] [&_td]:px-2 [&_td]:py-1 [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--bd)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--txt-dim)] [&_details]:my-2 [&_details]:rounded-lg [&_details]:border [&_details]:border-[var(--bd)] [&_details]:bg-[var(--panel)] [&_summary]:cursor-pointer [&_summary]:select-none [&_summary]:px-3 [&_summary]:py-1.5 [&_summary]:text-[0.8125rem] [&_summary]:text-[var(--txt-dim)] [&_summary]:marker:text-[var(--txt-faint)] [&_details[open]>summary]:border-b [&_details[open]>summary]:border-[var(--bd)] [&_details[open]>summary]:text-[var(--txt)] [&_details>*:not(summary)]:px-3 [&_details>*:not(summary)]:py-1"
+      className="prose-alter text-[0.9375rem] leading-[1.6] [&_pre]:text-[0.8125rem] [&_pre]:leading-[1.55] break-words [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--code-bg)] [&_pre]:p-3 [&_code]:font-mono [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-[var(--input)] [&_:not(pre)>code]:text-[var(--txt)] [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-[0.9em] [&_a]:text-indigo-400 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-[1rem] [&_h2]:font-semibold [&_h3]:font-semibold [&_table]:block [&_table]:overflow-x-auto [&_th]:border [&_th]:border-[var(--bd)] [&_th]:px-2 [&_th]:py-1 [&_td]:border [&_td]:border-[var(--bd)] [&_td]:px-2 [&_td]:py-1 [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--bd)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--txt-dim)] [&_details]:my-2 [&_details]:rounded-lg [&_details]:border [&_details]:border-[var(--bd)] [&_details]:bg-[var(--panel)] [&_summary]:cursor-pointer [&_summary]:select-none [&_summary]:px-3 [&_summary]:py-1.5 [&_summary]:text-[0.8125rem] [&_summary]:text-[var(--txt-dim)] [&_summary]:marker:text-[var(--txt-faint)] [&_details[open]>summary]:border-b [&_details[open]>summary]:border-[var(--bd)] [&_details[open]>summary]:text-[var(--txt)] [&_details>*:not(summary)]:px-3 [&_details>*:not(summary)]:py-1"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

@@ -90,7 +90,9 @@ npm run ui-harness         # example chats and settings from scripts/ui-harness/
 npm run ui-harness:mine    # your own chats and settings, API keys replaced (exported to scripts/ui-harness/data, git ignored)
 ```
 
-Run `node scripts/ui-harness/bridge.cjs` with Playwright Chromium to replay a delayed paired review. The connector comes from the `alter-bridge` package, installed from GitHub at the commit pinned in `package.json`. The app extracts bridge.mjs, notify.mjs and inbox.mjs for paired chats. Direct Desktop delivery uses the standalone installation with its own WebSocket dependency. To update the bridge, change the commit in `package.json` and run `npm install`. To try local bridge changes in dev mode, run `npm link` in your alter-bridge folder and `npm link alter-bridge` here.
+Run `node scripts/ui-harness/bridge.cjs` with Playwright Chromium to replay a delayed paired review. The connector comes from the `alter-bridge` package, installed from GitHub at the commit pinned in `package.json`. The app extracts bridge.mjs, notify.mjs and inbox.mjs for paired chats. Direct Desktop delivery uses the standalone installation with its own WebSocket dependency. Keep the extraction directory version in `bridge_connector` in sync with the pinned package. Named contacts in the standalone connector check the destination before storing the first message. To update the bridge, change the commit in `package.json` and run `npm install`. To try local bridge changes in dev mode, run `npm link` in your alter-bridge folder and `npm link alter-bridge` here.
+
+Run `node scripts/ui-harness/reading.cjs` to measure the transcript at normal and enlarged text sizes. Check both Chromium and WebKit when changing sidebar or message sizing. The sidebar measures the border box so that adjusting its own padding does not trigger another resize notification.
 
 Run `node scripts/ui-harness/chat-drafts.cjs` to check chat switching, edit cancellation, queued attachments and scheduled messages.
 
@@ -153,6 +155,8 @@ Commit to `master` and push right away. After every fix, publish a new GitHub re
 3. Wait for all four builds. Verify that the draft matches the tagged commit and contains 14 assets. These include six installers (two DMGs, AppImage, deb, MSI and exe), two Mac update archives, five signatures and `latest.json`. Publish it as latest and check the public download links.
 
 ### Downloaded builds
+
+When a manually requested signed update is waiting for work, **Force update** offers **Stop and update**. Cancel keeps waiting. Confirmation saves pending chats and restarts with the verified download, interrupting unfinished work. Automatic installs still wait for idle.
 
 Set the GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for the updater key whose public half is in `src-tauri/tauri.conf.json`. Keep a secure backup. Existing installs only accept updates signed with the matching private key. Keep it out of source control, logs and release assets.
 

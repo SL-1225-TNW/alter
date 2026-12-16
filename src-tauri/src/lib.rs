@@ -201,6 +201,29 @@ impl ChatCancel {
     }
 }
 
+struct LocalTurnCancel<'a> {
+    state: &'a ChatCancel,
+    conv_id: &'a str,
+    run_id: &'a str,
+}
+
+impl<'a> LocalTurnCancel<'a> {
+    fn new(state: &'a ChatCancel, conv_id: &'a str, run_id: &'a str) -> Self {
+        state.clear(conv_id);
+        Self { state, conv_id, run_id }
+    }
+
+    fn stopped(&self) -> bool {
+        self.state.is_cancelled(self.run_id) || self.state.is_cancelled(self.conv_id)
+    }
+}
+
+impl Drop for LocalTurnCancel<'_> {
+    fn drop(&mut self) {
+        self.state.clear(self.run_id);
+    }
+}
+
 #[derive(Default)]
 pub struct ChatInterrupt(pub Mutex<std::collections::HashMap<String, String>>);
 
@@ -232,6 +255,7 @@ struct ImageAttachment {
 }
 
 struct ClaudeProc {
+    session_id: Option<String>,
     model: String,
     cwd: String,
     effort: String,
@@ -242,6 +266,10 @@ struct ClaudeProc {
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,
     rx: tokio::sync::mpsc::UnboundedReceiver<String>,
+}
+
+fn same_claude_session(requested: Option<&str>, running: Option<&str>) -> bool {
+    requested.is_some_and(|id| !id.is_empty() && Some(id) == running)
 }
 
 async fn close_claude(slot: &mut Option<ClaudeProc>) {
@@ -422,8 +450,8 @@ async fn claude_close(
 }
 
 #[tauri::command]
-fn cancel_chat(state: tauri::State<ChatCancel>, id: String) {
-    state.request(&id);
+fn cancel_chat(state: tauri::State<ChatCancel>, id: String, run_id: Option<String>) {
+    state.request(run_id.as_deref().unwrap_or(&id));
 }
 
 #[tauri::command]
@@ -856,39 +884,64 @@ async fn pr_meta(refs: Vec<String>) -> Vec<serde_json::Value> {
             }
             let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
             let (mut pass, mut fail, mut pend) = (0, 0, 0);
+            let mut events = Vec::new();
             if let Some(checks) = v["statusCheckRollup"].as_array() {
                 for c in checks {
                     let verdict = c["conclusion"].as_str().or_else(|| c["state"].as_str()).unwrap_or("");
                     match verdict {
                         "SUCCESS" | "NEUTRAL" | "SKIPPED" => pass += 1,
-                        "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" => fail += 1,
+                        "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" => {
+                            fail += 1;
+                            events.push(serde_json::json!([
+                                "check", v["headRefOid"], c["name"], c["context"],
+                                c["detailsUrl"], c["targetUrl"], c["completedAt"], c["createdAt"], verdict
+                            ]).to_string());
+                        },
                         _ => pend += 1,
                     }
                 }
             }
-            // Unresolved review threads: the count that decides whether the chip
-            // offers a fix. GraphQL is the only place they are exposed.
             let mut threads = 0;
+            let mut feedback_ok = false;
             let (owner, name) = repo.split_once('/').unwrap_or(("", ""));
-            if let Ok(t) = Command::new("gh")
-                .args([
-                    "api",
-                    "graphql",
-                    "-F",
-                    &format!("o={owner}"),
-                    "-F",
-                    &format!("r={name}"),
-                    "-F",
-                    &format!("n={num}"),
-                    "-f",
-                    "query=query($o:String!,$r:String!,$n:Int!){ repository(owner:$o,name:$r){ pullRequest(number:$n){ reviewThreads(first:100){ nodes{ isResolved isOutdated } } } } }",
-                    "--jq",
-                    "[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false and .isOutdated == false)] | length",
-                ])
-                .output()
-            {
-                if t.status.success() {
-                    threads = String::from_utf8_lossy(&t.stdout).trim().parse::<u32>().unwrap_or(0);
+            if v["state"] == "OPEN" {
+                if let Ok(t) = Command::new("gh")
+                    .args([
+                        "api", "graphql", "-F", &format!("o={owner}"), "-F", &format!("r={name}"),
+                        "-F", &format!("n={num}"), "-f",
+                        "query=query($o:String!,$r:String!,$n:Int!){ repository(owner:$o,name:$r){ pullRequest(number:$n){
+                          comments(last:100){nodes{id updatedAt viewerDidAuthor}}
+                          reviews(last:100){nodes{id updatedAt viewerDidAuthor state bodyText}}
+                          reviewThreads(last:100){nodes{isResolved isOutdated comments(last:1){nodes{id updatedAt viewerDidAuthor}}}}
+                        } } }",
+                    ])
+                    .output()
+                {
+                    if t.status.success() {
+                        if let Ok(result) = serde_json::from_slice::<serde_json::Value>(&t.stdout) {
+                            let pr = &result["data"]["repository"]["pullRequest"];
+                            feedback_ok = pr.is_object() && result["errors"].is_null();
+                            let mut record = |c: &serde_json::Value| {
+                                if c["viewerDidAuthor"] == false && c["id"].is_string() {
+                                    events.push(format!("{}:{}", c["id"], c["updatedAt"]));
+                                }
+                            };
+                            for c in pr["comments"]["nodes"].as_array().into_iter().flatten() {
+                                record(c);
+                            }
+                            for c in pr["reviews"]["nodes"].as_array().into_iter().flatten() {
+                                if c["state"] == "CHANGES_REQUESTED" || (c["state"] == "COMMENTED" && !c["bodyText"].as_str().unwrap_or("").trim().is_empty()) {
+                                    record(c);
+                                }
+                            }
+                            for thread in pr["reviewThreads"]["nodes"].as_array().into_iter().flatten() {
+                                if thread["isResolved"] == false && thread["isOutdated"] == false {
+                                    threads += 1;
+                                    record(&thread["comments"]["nodes"][0]);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             let ci = if fail > 0 {
@@ -917,6 +970,8 @@ async fn pr_meta(refs: Vec<String>) -> Vec<serde_json::Value> {
                 "ciPassed": pass,
                 "ciTotal": pass + fail + pend,
                 "threads": threads,
+                "events": events,
+                "feedbackOk": feedback_ok,
             }))
         })
         .collect()
@@ -1394,10 +1449,10 @@ async fn codex_send(stdin: &mut tokio::process::ChildStdin, msg: serde_json::Val
     stdin.flush().await.map_err(|_| "Codex closed unexpectedly.".to_string())
 }
 
-async fn codex_result(lines: &mut CodexLines, id: u64, cancel: &ChatCancel, conv_id: &str) -> Result<serde_json::Value, String> {
+async fn codex_result(lines: &mut CodexLines, id: u64, cancel: &LocalTurnCancel<'_>) -> Result<serde_json::Value, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        if cancel.is_cancelled(conv_id) {
+        if cancel.stopped() {
             return Err("cancelled".into());
         }
         if std::time::Instant::now() > deadline {
@@ -1476,7 +1531,10 @@ async fn codex_chat(
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<bool, String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
-    cancel.clear(&conv_id);
+    let stop = LocalTurnCancel::new(&cancel, &conv_id, &run_id);
+    if stop.stopped() {
+        return finish_local_stream(&on_chunk);
+    }
     interrupt.clear(&conv_id);
     let mut follow_ups = routes.attach(&conv_id, &run_id)?;
     replies.take(&conv_id);
@@ -1510,6 +1568,9 @@ async fn codex_chat(
     if agent_browser::needs_browser(&mcp) {
         let a = app.clone();
         let _ = tokio::task::spawn_blocking(move || agent_browser::ensure(&a, false)).await;
+    }
+    if stop.stopped() {
+        return finish_local_stream(&on_chunk);
     }
     let mut overrides: Vec<String> = Vec::new();
     for o in agent_browser::codex_overrides(&mcp) {
@@ -1545,7 +1606,7 @@ async fn codex_chat(
             serde_json::json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "alter", "title": "Alter", "version": env!("CARGO_PKG_VERSION") } } }),
         )
         .await?;
-        codex_result(&mut lines, 1, &cancel, &conv_id).await?;
+        codex_result(&mut lines, 1, &stop).await?;
         codex_send(&mut stdin, serde_json::json!({ "method": "initialized" })).await?;
 
         let mut thread = serde_json::json!({ "cwd": dir, "approvalPolicy": policy, "sandbox": sandbox });
@@ -1560,7 +1621,7 @@ async fn codex_chat(
             let mut params = thread.clone();
             params["threadId"] = serde_json::Value::String(sid.to_string());
             codex_send(&mut stdin, serde_json::json!({ "id": 2, "method": "thread/resume", "params": params })).await?;
-            match codex_result(&mut lines, 2, &cancel, &conv_id).await {
+            match codex_result(&mut lines, 2, &stop).await {
                 Ok(r) => opened = Some(r),
                 Err(e) => return Err(format!("Could not resume this Codex chat. Retry, or use /compact to start from a summary. {e}")),
             }
@@ -1569,7 +1630,7 @@ async fn codex_chat(
             Some(r) => r,
             None => {
                 codex_send(&mut stdin, serde_json::json!({ "id": 3, "method": "thread/start", "params": thread })).await?;
-                codex_result(&mut lines, 3, &cancel, &conv_id).await?
+                codex_result(&mut lines, 3, &stop).await?
             }
         };
         let thread_id = opened["thread"]["id"].as_str().ok_or("Codex didn't open a session.")?.to_string();
@@ -1582,6 +1643,9 @@ async fn codex_chat(
         if let Some(m) = &model {
             turn["model"] = serde_json::Value::String(m.clone());
         }
+        if stop.stopped() {
+            return Ok(false);
+        }
         codex_send(&mut stdin, serde_json::json!({ "id": 4, "method": "turn/start", "params": turn })).await?;
 
         let mut turn_id: Option<String> = None;
@@ -1589,7 +1653,7 @@ async fn codex_chat(
         let mut interrupt_sent: Option<std::time::Instant> = None;
         let requested_at = std::time::Instant::now();
         loop {
-            if cancel.is_cancelled(&conv_id) {
+            if stop.stopped() {
                 return Ok(false);
             }
             if interrupt_sent.is_some_and(|t| t.elapsed().as_secs() >= 10) {
@@ -1695,7 +1759,7 @@ async fn codex_chat(
             Ok(())
         }
         Ok(true) => Ok(()),
-        Err(_) if cancel.is_cancelled(&conv_id) => Ok(()),
+        Err(_) if stop.stopped() => Ok(()),
         Err(msg) => Err(local_cli::signin_hint(&msg).unwrap_or(msg)),
     }?;
     finish_local_stream(&on_chunk)
@@ -1722,19 +1786,20 @@ async fn codex_models() -> Result<Vec<serde_json::Value>, String> {
         let stdout = child.stdout.take().ok_or("Codex gave no output stream")?;
         let mut lines = BufReader::new(stdout).lines();
         let cancel = ChatCancel::default();
+        let stop = LocalTurnCancel::new(&cancel, "models", "list");
         codex_send(
             &mut stdin,
             serde_json::json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "alter", "title": "Alter", "version": env!("CARGO_PKG_VERSION") } } }),
         )
         .await?;
-        codex_result(&mut lines, 1, &cancel, "models").await?;
+        codex_result(&mut lines, 1, &stop).await?;
         codex_send(&mut stdin, serde_json::json!({ "method": "initialized" })).await?;
         codex_send(
             &mut stdin,
             serde_json::json!({ "id": 2, "method": "model/list", "params": { "limit": 100, "includeHidden": false } }),
         )
         .await?;
-        let result = codex_result(&mut lines, 2, &cancel, "models").await?;
+        let result = codex_result(&mut lines, 2, &stop).await?;
         Ok(result["data"].as_array().cloned().unwrap_or_default())
     })
     .await
@@ -1752,10 +1817,12 @@ struct ClaudeDelivery {
 
 #[derive(Default)]
 struct ClaudeTurn {
+    session_id: Option<String>,
     initial_uuid: Option<String>,
     delivered: HashSet<String>,
     pending: Option<ClaudeDelivery>,
     background: HashSet<String>,
+    finished: HashSet<String>,
     unnamed: usize,
     result_seen: bool,
     awaiting: HashSet<String>,
@@ -1817,15 +1884,38 @@ impl ClaudeTurn {
         self.pending.is_none() && self.result_seen && self.background.is_empty() && self.unnamed == 0 && self.awaiting.is_empty()
     }
 
+    fn terminal(status: &serde_json::Value) -> bool {
+        matches!(status.as_str(), Some("completed" | "failed" | "error" | "killed" | "stopped" | "cancelled" | "canceled"))
+    }
+
+    fn finish_task(&mut self, id: &str) {
+        self.background.remove(id);
+        self.finished.insert(id.to_string());
+    }
+
     fn event(&mut self, line: &str) -> bool {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return false };
         let kind = v["type"].as_str().unwrap_or_default();
         let subtype = v["subtype"].as_str().unwrap_or_default();
         let task_id = v["task_id"].as_str();
+        if kind == "result" || (kind == "system" && subtype == "init") {
+            if let Some(id) = v["session_id"].as_str() {
+                self.session_id = Some(id.to_owned());
+            }
+        }
         match (kind, subtype) {
             ("result", _) => {
                 self.awaiting.clear();
-                if self.initial_uuid.is_some() && v["is_error"] != true {
+                let limit = v["result"].as_str().is_some_and(|message| {
+                    let Some((name, reset)) = message.trim().split_once(" · resets ") else { return false };
+                    matches!(name, "You've hit your 5-hour limit" | "You've hit your weekly limit" | "You've hit your session limit" | "You've hit your usage limit")
+                        && !reset.is_empty() && !reset.contains('\n')
+                });
+                if limit || v["is_error"] == true || subtype.starts_with("error") {
+                    self.result_seen = false;
+                    return true;
+                }
+                if self.initial_uuid.is_some() {
                     return false;
                 }
                 if let Some(pending) = self.pending.as_mut() {
@@ -1833,15 +1923,32 @@ impl ClaudeTurn {
                     return false;
                 }
                 self.result_seen = true;
-                return self.settled() || v["is_error"] == true || subtype.starts_with("error");
+                return self.settled();
+            }
+            ("system", "task_started" | "task_progress") if v["task_type"] == "local_agent" || v["subagent_type"].is_string() => {
+                if let Some(id) = task_id.filter(|id| !self.finished.contains(*id)) {
+                    self.background.insert(id.to_string());
+                }
+            }
+            ("system", "task_updated") if Self::terminal(&v["patch"]["status"]) => {
+                if let Some(id) = task_id {
+                    self.finish_task(id);
+                }
             }
             ("system", "background_tasks_changed") => {
                 if let Some(tasks) = v["tasks"].as_array() {
                     self.background.clear();
                     self.unnamed = 0;
                     for task in tasks {
-                        if let Some(id) = task.as_str().or_else(|| task["id"].as_str()).or_else(|| task["task_id"].as_str()) {
-                            self.background.insert(id.to_string());
+                        let id = task.as_str().or_else(|| task["id"].as_str()).or_else(|| task["task_id"].as_str());
+                        if Self::terminal(&task["status"]) {
+                            if let Some(id) = id {
+                                self.finish_task(id);
+                            }
+                        } else if let Some(id) = id {
+                            if !self.finished.contains(id) {
+                                self.background.insert(id.to_string());
+                            }
                         } else {
                             self.unnamed += 1;
                         }
@@ -1850,7 +1957,7 @@ impl ClaudeTurn {
             }
             ("system", "task_notification") => {
                 if let Some(id) = task_id {
-                    self.background.remove(id);
+                    self.finish_task(id);
                 }
             }
             ("control_request", _) if v["request"]["subtype"] == "can_use_tool" => {
@@ -1906,6 +2013,32 @@ mod local_turn_tests {
     const FIRST: &str = r#"{"type":"system","subtype":"task_notification","task_id":"a"}"#;
     const SECOND: &str = r#"{"type":"system","subtype":"task_notification","task_id":"b"}"#;
     const RESULT: &str = r#"{"type": "result", "subtype": "success"}"#;
+
+    #[test]
+    fn stop_before_start_survives_initialization_and_does_not_cancel_the_next_turn() {
+        let state = ChatCancel::default();
+        state.request("first");
+        assert!(LocalTurnCancel::new(&state, "chat", "first").stopped());
+        assert!(!state.is_cancelled("first"));
+        let next = LocalTurnCancel::new(&state, "chat", "second");
+        state.request("first");
+        assert!(!next.stopped());
+        state.request("second");
+        assert!(next.stopped());
+    }
+
+    #[test]
+    fn compacted_chats_cannot_reuse_a_warm_claude_session() {
+        let mut turn = ClaudeTurn::default();
+        assert!(!same_claude_session(None, None));
+        assert!(!same_claude_session(Some(""), Some("")));
+        assert!(!turn.event(r#"{"type":"system","subtype":"init","session_id":"old"}"#));
+        assert!(turn.event(RESULT));
+        let running = turn.session_id.as_deref();
+        assert!(same_claude_session(Some("old"), running));
+        assert!(!same_claude_session(Some("another"), running));
+        assert!(!same_claude_session(None, running));
+    }
 
     #[test]
     fn a_turn_that_ends_before_the_prompt_is_picked_up_does_not_finish_the_prompt() {
@@ -1971,6 +2104,64 @@ mod local_turn_tests {
             assert!(turn.send_follow_up(inbox.rx.try_recv().unwrap(), &mut stdin).await.is_err());
         });
         assert_eq!(result, Err(CLAUDE_UNCONFIRMED.to_string()));
+    }
+
+    #[test]
+    fn claude_keeps_research_alive_without_a_task_snapshot() {
+        let mut turn = ClaudeTurn::default();
+        for line in [
+            r#"{"type":"system","subtype":"task_started","task_type":"local_agent","task_id":"a"}"#,
+            r#"{"type":"system","subtype":"task_started","subagent_type":"Explore","task_id":"b"}"#,
+            RESULT, FIRST, RESULT,
+        ] {
+            assert!(!turn.event(line));
+            assert!(!turn.settled());
+        }
+        assert!(!turn.event(r#"{"type":"system","subtype":"task_updated","task_id":"b","patch":{"status":"completed"}}"#));
+        assert!(!turn.event(SECOND));
+        assert!(turn.event(RESULT));
+    }
+
+    #[test]
+    fn claude_terminal_updates_survive_late_progress_and_snapshots() {
+        for status in ["completed", "failed", "error", "killed", "stopped", "cancelled", "canceled"] {
+            let mut turn = ClaudeTurn::default();
+            assert!(!turn.event(ACTIVE));
+            let update = serde_json::json!({"type":"system","subtype":"task_updated","task_id":"a","patch":{"status":status}});
+            assert!(!turn.event(&update.to_string()));
+            assert!(!turn.event(r#"{"type":"system","subtype":"task_progress","task_type":"local_agent","task_id":"a"}"#));
+            assert!(!turn.event(ACTIVE));
+            assert!(!turn.event(RESULT));
+            assert!(!turn.event(SECOND));
+            assert!(turn.settled(), "{status}");
+            assert!(!turn.event(ACTIVE));
+            assert!(turn.settled());
+        }
+    }
+
+    #[test]
+    fn claude_snapshots_count_only_unfinished_tasks() {
+        let mut turn = ClaudeTurn::default();
+        assert!(!turn.event(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"status":"failed"},{"id":"a","status":"completed"},"b"]}"#));
+        assert!(!turn.event(RESULT));
+        assert!(!turn.event(SECOND));
+        assert!(turn.settled());
+    }
+
+    #[test]
+    fn claude_error_ends_the_turn_even_before_a_replay() {
+        let mut turn = ClaudeTurn { initial_uuid: Some("prompt".into()), ..ClaudeTurn::default() };
+        assert!(turn.event(r#"{"type":"result","subtype":"error_during_execution"}"#));
+        assert!(!turn.can_reuse(false, false));
+        let pending = ClaudeDelivery { uuid: "u".into(), id: "id".into(), text: "next".into(), result_at: None };
+        let mut turn = ClaudeTurn { pending: Some(pending), ..ClaudeTurn::default() };
+        assert!(!turn.event(ACTIVE));
+        assert!(turn.event(r#"{"type":"result","is_error":true,"result":"Usage limit reached"}"#));
+        let mut turn = ClaudeTurn::default();
+        assert!(!turn.event(ACTIVE));
+        assert!(!turn.event(r#"{"type":"result","result":"The notice says You've hit your 5-hour limit · resets 3pm"}"#));
+        assert!(turn.event(r#"{"type":"result","result":"You've hit your 5-hour limit · resets 3:20pm (Asia/Calcutta)"}"#));
+        assert!(!turn.can_reuse(false, false));
     }
 
     #[test]
@@ -2076,7 +2267,10 @@ async fn claude_code(
 ) -> Result<bool, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::process::Command;
-    cancel.clear(&conv_id);
+    let stop = LocalTurnCancel::new(&cancel, &conv_id, &run_id);
+    if stop.stopped() {
+        return finish_local_stream(&on_chunk);
+    }
     procs.take_interrupt(&conv_id);
     replies.take(&conv_id);
 
@@ -2099,7 +2293,8 @@ async fn claude_code(
     let reuse = match guard.as_mut() {
         Some(p) => {
             let alive = matches!(p.child.try_wait(), Ok(None));
-            alive && p.rx.is_empty() && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key
+            alive && p.rx.is_empty() && same_claude_session(session_id.as_deref(), p.session_id.as_deref())
+                && p.model == model && p.cwd == cwd && p.effort == effort && p.perm == perm && p.mcp == mcp_key && p.api_key == api_key
         }
         None => false,
     };
@@ -2126,6 +2321,9 @@ async fn claude_code(
         if agent_browser::needs_browser(&mcp) {
             let a = app.clone();
             let _ = tokio::task::spawn_blocking(move || agent_browser::ensure(&a, false)).await;
+        }
+        if stop.stopped() {
+            return finish_local_stream(&on_chunk);
         }
         if let Some(path) = agent_browser::claude_config(&mcp) {
             cmd.arg("--mcp-config").arg(path);
@@ -2176,6 +2374,7 @@ async fn claude_code(
             }
         });
         *guard = Some(ClaudeProc {
+            session_id: session_id.clone(),
             model: model.clone(),
             cwd: cwd.clone(),
             effort: effort.clone(),
@@ -2206,6 +2405,10 @@ async fn claude_code(
         })
         .to_string();
         msg.push('\n');
+        if stop.stopped() {
+            close_claude(&mut guard).await;
+            return finish_local_stream(&on_chunk);
+        }
         if p.stdin.write_all(msg.as_bytes()).await.is_err() || p.stdin.flush().await.is_err() {
             close_claude(&mut guard).await;
             return Err("Claude Code process closed — try again.".to_string());
@@ -2217,9 +2420,9 @@ async fn claude_code(
     let mut last_output = std::time::Instant::now();
     let mut interrupted_at: Option<std::time::Instant> = None;
     let mut turn = ClaudeTurn { initial_uuid: Some(initial_uuid), ..ClaudeTurn::default() };
-    let mut inbox = procs.inbox(&conv_id, run_id);
+    let mut inbox = procs.inbox(&conv_id, run_id.clone());
     loop {
-        if cancel.is_cancelled(&conv_id) {
+        if stop.stopped() {
             close_claude(&mut guard).await;
             break;
         }
@@ -2314,6 +2517,8 @@ async fn claude_code(
     if let Some(p) = guard.as_mut() {
         if !turn.can_reuse(interrupted_at.is_some(), !p.rx.is_empty()) {
             close_claude(&mut guard).await;
+        } else if let Some(id) = turn.session_id {
+            p.session_id = Some(id);
         }
     }
     finish_local_stream(&on_chunk)
@@ -2971,6 +3176,7 @@ mod command_tests {
         let state = ClaudeState::default();
         let slot = state.slot("helper").await;
         *slot.lock().await = Some(ClaudeProc {
+            session_id: None,
             stdin: child.stdin.take().unwrap(),
             child,
             rx: tokio::sync::mpsc::unbounded_channel().1,
@@ -3221,7 +3427,7 @@ fn set_frappe_tools(on: bool) {
 #[tauri::command]
 fn bridge_connector() -> Result<serde_json::Value, String> {
     let command = local_cli::find("node").ok_or("Install Node.js 18 or newer to use the agent bridge.")?;
-    let dir = data_dir().join("alter-bridge").join("1.8.3");
+    let dir = data_dir().join("alter-bridge").join("1.8.6");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let files: &[(&str, &[u8])] = &[
         ("notify.mjs", include_bytes!("../../node_modules/alter-bridge/notify.mjs")),
@@ -3323,6 +3529,7 @@ pub fn run() {
             claude_title,
             keep_awake,
             updater::update_now,
+            updater::signed::force_update,
             updater::set_auto_update,
             updater::update_status,
             load_conversations,
