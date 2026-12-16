@@ -99,6 +99,7 @@ fn list_dir(path: String) -> Result<Vec<String>, String> {
 mod bridge;
 mod agent_inbox;
 mod codex_follow_up;
+mod claude_follow_up;
 mod local_cli;
 mod local_runs;
 mod browser;
@@ -1841,6 +1842,7 @@ struct ClaudeDelivery {
 
 #[derive(Default)]
 struct ClaudeTurn {
+    foreground: claude_follow_up::Foreground,
     session_id: Option<String>,
     initial_uuid: Option<String>,
     delivered: HashSet<String>,
@@ -1853,6 +1855,13 @@ struct ClaudeTurn {
 }
 
 impl ClaudeTurn {
+    fn background_request(&mut self, now: std::time::Instant) -> Option<serde_json::Value> {
+        if self.pending.as_ref()?.result_at.is_some() || !self.awaiting.is_empty() {
+            return None;
+        }
+        self.foreground.next(now)
+    }
+
     async fn send_follow_up(&mut self, mut message: ClaudeFollowUp, stdin: &mut (impl tokio::io::AsyncWrite + Unpin)) -> Result<(), String> {
         use tokio::io::AsyncWriteExt;
         if self.delivered.contains(&message.id) {
@@ -1919,6 +1928,7 @@ impl ClaudeTurn {
 
     fn event(&mut self, line: &str) -> bool {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return false };
+        self.foreground.observe(&v, std::time::Instant::now());
         let kind = v["type"].as_str().unwrap_or_default();
         let subtype = v["subtype"].as_str().unwrap_or_default();
         let task_id = v["task_id"].as_str();
@@ -2108,6 +2118,26 @@ mod local_turn_tests {
         assert!(turn.replay(&echo.to_string()).is_none());
         assert!(!turn.settled());
         assert!(turn.event(RESULT));
+    }
+
+    #[test]
+    fn only_move_foreground_work_for_an_unread_follow_up_after_approval() {
+        let mut turn = ClaudeTurn::default();
+        turn.event(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"cmd","name":"Bash"}]}}"#);
+        let due = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        assert!(turn.background_request(due).is_none());
+        turn.pending = Some(ClaudeDelivery {
+            uuid: "echo".into(), id: "msg".into(), text: "Add tests".into(), result_at: None,
+        });
+        turn.event(r#"{"type":"control_request","request_id":"ask","request":{"subtype":"can_use_tool"}}"#);
+        assert!(turn.background_request(due).is_none());
+        turn.awaiting.clear();
+        let request = turn.background_request(due).unwrap();
+        assert_eq!(request["request"]["tool_use_id"], "cmd");
+        turn.event(&serde_json::json!({"type":"control_response","response":{"request_id":request["request_id"],
+            "subtype":"success","response":{"backgrounded":false}}}).to_string());
+        assert!(turn.replay(r#"{"type":"user","isReplay":true,"uuid":"echo"}"#).is_some());
+        assert!(turn.background_request(due + std::time::Duration::from_secs(3)).is_none());
     }
 
     #[tokio::test]
@@ -2504,6 +2534,17 @@ async fn run_claude(
                     close_claude(&mut guard).await;
                     return Err(error);
                 }
+            }
+        }
+        if let Some(request) = turn.background_request(std::time::Instant::now()) {
+            let line = format!("{request}\n");
+            let write = async {
+                p.stdin.write_all(line.as_bytes()).await?;
+                p.stdin.flush().await
+            };
+            if !matches!(tokio::time::timeout(std::time::Duration::from_secs(5), write).await, Ok(Ok(()))) {
+                close_claude(&mut guard).await;
+                return Err(CLAUDE_UNCONFIRMED.to_string());
             }
         }
         for mut reply in replies.take(&conv_id) {

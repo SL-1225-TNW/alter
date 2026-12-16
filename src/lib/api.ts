@@ -1002,8 +1002,10 @@ export async function claudeCodeChat(
           if (typeof ev.summary === "string") a.summary = a.backgroundTask ? compactCommand(ev.summary, cwd) : ev.summary;
           if (typeof ev.usage?.tool_uses === "number") a.tools = ev.usage.tool_uses;
         }
-        if (a.status === "running" && (ev.subtype === "task_started" || ev.subtype === "task_progress")) {
-          onProgress?.(a.backgroundTask ? "Running background task" : "Agent working");
+        if (a.status === "running" && (ev.subtype === "task_started" || ev.subtype === "task_progress" ||
+            (ev.subtype === "task_updated" && ev.patch?.is_backgrounded === true))) {
+          const foregroundCommand = ev.task_type === "local_bash" && ev.is_backgrounded === false;
+          onProgress?.(foregroundCommand ? "Running a command" : a.backgroundTask ? "Running background task" : "Agent working");
         }
         agents.set(ev.task_id, a);
         onAgents?.([...agents.values()].map((x) => ({ ...x })));

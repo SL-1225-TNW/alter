@@ -193,6 +193,17 @@ check("claude", "background commands are not extra agents", [
   claude, result,
 ], "Hello", { steps: ["Task finished: cd perf && node bench.mjs"], phases: ["Running background task"] });
 
+check("claude", "foreground command becomes a background task while Claude reads a follow-up", [
+  { type: "system", subtype: "task_started", task_id: "b", task_type: "local_bash", is_backgrounded: false, description: "Wait 12 seconds" },
+  { type: "control_response", response: { subtype: "success", response: { backgrounded: false } } },
+  { type: "system", subtype: "task_updated", task_id: "b", patch: { is_backgrounded: true } },
+  { type: "alter_follow_up", followUpId: "follow" },
+  { type: "assistant", message: { content: [{ type: "text", text: "Follow-up received." }] } },
+  { type: "result", result: "Follow-up received." },
+  { type: "system", subtype: "task_notification", task_id: "b", status: "completed" },
+  claude, result,
+], "Hello", { steps: ["Task finished: Wait 12 seconds"], phases: ["Running a command", "Running background task"] });
+
 test("local agents receive only dialogue missed across switches and restarts", () => {
   const api = {};
   loadApi(api, id => id === "./tools" ? tools : {}, () => 1);
