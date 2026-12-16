@@ -932,7 +932,10 @@ export async function claudeCodeChat(
         const windows = ev.rate_limit_info?.unifiedWindows;
         const window = (w: { utilization?: number; resetsAt?: number } | undefined) =>
           typeof w?.utilization === "number" ? usageWindow(w.utilization * 100, w.resetsAt) : undefined;
-        const session = window(windows?.five_hour);
+        const info = ev.rate_limit_info;
+        const session = info?.status === "rejected" && info.rateLimitType === "five_hour"
+          ? usageWindow(100, info.resetsAt ?? windows?.five_hour?.resetsAt)
+          : window(windows?.five_hour);
         const weekly = window(windows?.seven_day);
         if (session || weekly) onUsage?.({ readAt: Date.now(), session, weekly });
         return;

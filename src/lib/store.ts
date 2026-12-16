@@ -71,6 +71,7 @@ export interface Conversation {
 }
 
 export interface Scheduled {
+  resume?: { folder?: string; projectId?: string; connection: string; model: string; userAt: number; mode: Settings["mode"] };
   id: string;
   convId: string;
   text: string;
@@ -90,6 +91,12 @@ export function whenLabel(at: number): string {
 
 export function limitResetAt(text: string, now = Date.now()): number | null {
   if (!/limit/i.test(text)) return null;
+  const zone = text.trim().match(/\(([^()]+)\)$/)?.[1];
+  if (zone) {
+    try {
+      if (Intl.DateTimeFormat(undefined, { timeZone: zone }).resolvedOptions().timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone) return null;
+    } catch { return null; }
+  }
   const m = text.match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
   if (!m) return null;
   let h = Number(m[1]) % 12;

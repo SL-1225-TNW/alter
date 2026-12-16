@@ -96,7 +96,9 @@ The sidebar shows when a chat needs approval or an answer. Collapsed groups show
 
 The task count includes independent jobs. A foreground command inside a Claude agent appears as a step on that agent. If the command checks the system load in a loop before a benchmark, Alter shows what the agent is waiting for.
 
-After a Claude limit notice, wait until the displayed reset time and choose **Resume task** to continue from the latest results. If the five-hour reset is still ahead, you can choose the timed **Continue** option to schedule a follow-up. A reset alone does not restart work. If Claude reports an error instead, use **Resume** or **Retry** on the affected message.
+When Claude Code or Codex stops at a confirmed five-hour limit with a reset time, Alter schedules one attempt to continue the task in the same chat. Leave Alter running or reopen it within an hour after the reset. You can cancel the scheduled message with **×**. Sending a new request or changing the connection, model or working folder cancels the retry. Changing the global permission mode pauses the retry until you switch back within that hour. Other chats can stay active.
+
+If the provider doesn't give a reliable reset time or the retry hits another limit, use **Resume task** or **Retry** once you have capacity. Alter won't automatically retry weekly limits, routines or messages between agents.
 
 The status line and sidebar show short actions such as “Running a command”. Click the task name or running task count above the composer to open or close task details. The timer shows total elapsed time. Alter asks agents to batch file searches. If Claude exits while another process keeps its output open, the chat reports the interruption so you can resume. Expand the activity summary in chat to see the individual steps and command excerpts.
 

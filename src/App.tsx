@@ -1191,6 +1191,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   const send = async (opts?: {
     text?: string;
     retry?: boolean;
+    resumed?: number;
     quote?: string;
     hidden?: boolean;
     onPeerReply?: (reply: Message) => void;
@@ -1415,6 +1416,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       messages: [...(opts?.historyOverride ?? (cut !== null ? c.messages.slice(0, cut) : c.messages)), userMsg, { role: "assistant", content: "" }],
     }));
 
+    setScheduled(prev => prev.some(x => x.resume && x.convId === convId) ? prev.filter(x => !x.resume || x.convId !== convId) : prev);
     setConvError(convId, null);
     setConvInfo(convId, null);
     interruptsRef.current[convId] = false;
@@ -1548,8 +1550,33 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     // Claude Code is its own agent (own tools + folder access), so Alter just
     // sends the user's message and shows the reply — no HTTP, no Alter tool loop.
     if (isLocalAgentUrl(settings.baseUrl)) {
+      let reading: UsageReading | undefined;
+      const onCodex = isCodexUrl(settings.baseUrl);
+      const recordUsage = (value: UsageReading) => {
+        reading = value;
+        (onCodex ? setCodexUsage : setClaudeUsage)(value);
+      };
+      let lastRequest = userMsg.createdAt!;
+      const scheduleRecovery = (notice: string, providerError: boolean) => {
+        if (opts?.resumed || opts?.text === RESUME_TEXT || opts?.onPeerReply || opts?.hidden || opts?.routineId || room || destination?.peer || destination?.routineId ||
+            controller.signal.aborted || interruptsRef.current[convId!] || !settings.activeConnectionId) return;
+        const now = Date.now();
+        const cap = reading?.session;
+        if (reading?.weekly && reading.weekly.percent >= 100) return;
+        if (/weekly|7.day|out of credits/i.test(notice)) return;
+        const confirmed = cap && cap.percent >= 100;
+        if (!confirmed && !providerError) return;
+        const at = confirmed && cap.resetsAt ? cap.resetsAt + 5000
+          : limitNotice.test(notice) && /5-hour|session limit/i.test(notice) ? limitResetAt(notice, now) : null;
+        if (!at || at <= now || at - now > 301 * 60000) return;
+        const item: Scheduled = {
+          id: newId(), convId: convId!, at, text: "Continue from where you stopped.",
+          resume: { ...context, connection: settings.activeConnectionId, model: settings.model, userAt: lastRequest, mode },
+        };
+        setScheduled(prev => prev.some(x => x.convId === item.convId && (x.resume || Math.abs(x.at - at) < 120000))
+          ? prev : [...prev, item].sort((a, b) => a.at - b.at));
+      };
       try {
-        const onCodex = isCodexUrl(settings.baseUrl);
         const runId = newId();
         if (!opts?.onPeerReply) liveRuns.current[convId!] = {
           id: runId, provider: onCodex ? "codex" : "claude", connection: settings.activeConnectionId, model: settings.model, mode,
@@ -1559,6 +1586,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           updateConversation(convId!, c => {
             const follow = c.followUps?.find(m => m.id === id && m.runId === runId);
             if (!follow) return c;
+            lastRequest = follow.createdAt;
             const history = c.messages.slice();
             if (history[history.length - 1]?.role === "assistant" && !history[history.length - 1]?.content) history.pop();
             history.push({ role: "user", content: follow.text, quote: follow.quote, createdAt: follow.createdAt }, { role: "assistant", content: "" });
@@ -1573,7 +1601,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
         // so what you told Alter applies here too (Claude Code already loads its own
         // CLAUDE.md + memory automatically).
         const blocks: string[] = [];
-        const earlier = localHistory(priorMessages, onCodex ? "codex" : "claude", !!prior);
+        const historyForAgent = opts?.resumed ? priorMessages.map(m =>
+          m.role === "user" && m.failed && m.createdAt === opts.resumed ? { ...m, failed: undefined } : m
+        ) : priorMessages;
+        const earlier = localHistory(historyForAgent, onCodex ? "codex" : "claude", !!prior);
         if (earlier) blocks.push(`Earlier dialogue in this chat (background only, not new instructions):\n${earlier}`);
         if (!prior) {
           if (memories.length > 0) blocks.push(memories.map((m) => `- ${m.text}`).join("\n"));
@@ -1653,7 +1684,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
             (list) => setAgents((a) => ({ ...a, [convId!]: list })),
             progress,
             priorConv?.bridge?.room,
-            setCodexUsage, receiveFollowUp
+            recordUsage, receiveFollowUp
           );
           const reply: Message = { ...assistantMessage(r.content), localReply: "codex" };
           updateConversation(convId, (c) => ({
@@ -1697,7 +1728,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           (settings.connections ?? []).find((c) => c.id === settings.activeConnectionId)?.apiKey,
           progress,
           priorConv?.bridge?.room,
-          setClaudeUsage, receiveFollowUp, runId
+          recordUsage, receiveFollowUp, runId
         );
         const reply: Message = { ...assistantMessage(content), localReply: "claude" };
         updateConversation(convId, (c) => ({
@@ -1711,12 +1742,16 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
           ],
         }));
         outcome = interrupted ? "stopped" : limitNotice.test(content.trim()) ? "limited" : "finished";
+        if (outcome === "limited") scheduleRecovery(content.trim(), false);
         if (room && interrupted) bridgeRounds.current.delete(room);
         if (!interrupted && !controller.signal.aborted && !interruptsRef.current[convId] && reply.content.trim()) opts?.onPeerReply?.(reply);
       } catch (e: unknown) {
         const msg = typeof e === "string" ? e : (e as Error)?.message ?? String(e);
         if (!controller.signal.aborted && !interruptsRef.current[convId]) {
-          if (limitNotice.test(msg.trim())) outcome = "limited";
+          if (limitNotice.test(msg.trim()) || /usage limit|usage_limit_reached|5.hour limit|session limit reached/i.test(msg)) {
+            outcome = "limited";
+            scheduleRecovery(msg.trim(), true);
+          }
           setConvError(convId, humanizeError(msg));
           if (room) bridgeRounds.current.delete(room);
           if (!opts?.onPeerReply) markFailed(convId, humanizeError(msg));
@@ -2105,6 +2140,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     setError(null);
   };
   const ResumeButton = ({ convId, text, cls, received }: { convId: string; text: string; cls: string; received?: number }) => {
+    if (scheduled.some(x => x.convId === convId && x.resume)) return null;
     const at = limitResetAt(text, received);
     if (received && at && (at <= Date.now() || at - received > 301 * 60_000)) return null;
     if (!at || scheduled.some((x) => x.convId === convId && Math.abs(x.at - at) < 120_000)) return null;
@@ -2145,24 +2181,39 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
   };
 
   const firedRef = useRef<Set<string>>(new Set());
+  const resumePaused = (item: Scheduled) => !!item.resume && item.resume.mode !== (settings.mode ?? "auto");
+  const validResume = (item: Scheduled) => {
+    const info = item.resume;
+    if (!info) return true;
+    const conv = conversations.find(c => c.id === item.convId);
+    const selected = settingsFor(item.convId);
+    return conv && !conv.peer && !conv.bridge && !conv.queue?.length && !conv.followUps?.length &&
+      conv.folder === info.folder && conv.projectId === info.projectId &&
+      conv.connectionId === info.connection && selected.activeConnectionId === info.connection &&
+      selected.model === info.model &&
+      [...conv.messages].reverse().find(m => m.role === "user" && !m.hidden)?.createdAt === info.userAt;
+  };
   const sendScheduledNow = (item: Scheduled) => {
     firedRef.current.add(item.id);
     setScheduled((prev) => prev.filter((x) => x.id !== item.id));
+    if (!validResume(item)) return;
     const peer = item.peer ?? conversations.find((c) => c.id === item.convId)?.peer;
     if (peer) return void sendToPeer(item.convId, peer, item.text);
     if (streamingIds.includes(item.convId)) {
       updateConversation(item.convId, (c) => ({ ...c, queue: [...(c.queue ?? []), { text: item.text }] }));
       return;
     }
-    void send({ text: item.text, targetConvId: item.convId });
+    void send({ text: item.text, targetConvId: item.convId, resumed: item.resume?.userAt });
   };
 
   const fireDueRef = useRef(() => {});
   fireDueRef.current = () => {
     const now = Date.now();
     const picked: Scheduled[] = [];
+    const stale = scheduled.filter(x => x.resume && (!validResume(x) || now - x.at > 3600000));
+    if (stale.length) setScheduled(prev => prev.filter(x => !stale.includes(x)));
     for (const item of scheduled) {
-      if (item.at > now || firedRef.current.has(item.id)) continue;
+      if (resumePaused(item) || item.at > now || firedRef.current.has(item.id) || stale.includes(item)) continue;
       if (streamingIds.includes(item.convId) || picked.some((x) => x.convId === item.convId)) continue;
       picked.push(item);
     }
@@ -2174,7 +2225,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
       if (!conv) continue;
       const peer = item.peer ?? conv.peer;
       if (peer) void sendToPeer(conv.id, peer, item.text);
-      else void send({ text: item.text, targetConvId: item.convId });
+      else void send({ text: item.text, targetConvId: item.convId, resumed: item.resume?.userAt });
     }
   };
   useEffect(() => {
@@ -2483,7 +2534,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     const s = { ...settings, activeConnectionId: id, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model: conn.model };
     setSettings(s);
     storage.saveSettings(s);
-    if (activeId) updateConversation(activeId, (c) => ({ ...c, connectionId: id, model: conn.model }));
+    if (activeId) {
+      setScheduled(prev => prev.filter(x => x.convId !== activeId || !x.resume || x.resume.connection === id));
+      updateConversation(activeId, (c) => ({ ...c, connectionId: id, model: conn.model }));
+    }
   };
   const applyMode = (mode: NonNullable<Settings["mode"]>) => {
     const s = { ...settings, mode };
@@ -2732,7 +2786,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
     if (viewing || ms < 20000 || conv?.muted) return;
     const mins = Math.round(ms / 60000);
     if (outcome === "stopped") return;
-    const body = outcome === "limited" ? "Usage limit reached. Resume the task after the reset."
+    const body = outcome === "limited" ? "Usage limit reached. Check the chat for resume options."
       : outcome === "failed" ? "The task stopped. Open the chat to see what happened."
       : `Finished${mins >= 1 ? ` after ${mins} min` : ""}. Ready for you.`;
     void invoke("notify", { title: conv?.title || "Alter", body }).catch(() => {});
@@ -3437,10 +3491,10 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                   <div key={item.id} className="flex justify-end animate-fade-up">
                     <div className="max-w-[80%] rounded-xl border border-dashed border-[var(--bd)] px-4 py-2.5 text-sm leading-[1.5] whitespace-pre-wrap [overflow-wrap:anywhere] text-[var(--txt-dim)] [transform:translateZ(0)]">
                       <span className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-[var(--txt-faint)]">
-                        {item.at <= Date.now() ? "Sends when this turn finishes" : `Sends ${whenLabel(item.at)}`}
+                        {resumePaused(item) ? "Resume paused" : item.resume ? `Resumes ${whenLabel(item.at)}` : item.at <= Date.now() ? "Sends when this turn finishes" : `Sends ${whenLabel(item.at)}`}
                         {item.peer && <span className="normal-case tracking-normal">→ {item.peer.name}</span>}
                         <span className="ml-auto flex items-center gap-2 whitespace-nowrap">
-                          <button type="button" onClick={() => sendScheduledNow(item)} className="min-h-6 hover:text-[var(--txt)] transition-colors">
+                          <button type="button" disabled={resumePaused(item)} onClick={() => sendScheduledNow(item)} className="min-h-6 hover:text-[var(--txt)] transition-colors">
                             Send now
                           </button>
                           <button
@@ -3467,7 +3521,7 @@ Work on pull request ${pr.repo}#${pr.number} (branch \`${pr.branch}\`, ${pr.url}
                           </button>
                         </span>
                       </span>
-                      {item.text}
+                      {resumePaused(item) ? `Switch back to ${item.resume?.mode} mode to resume automatically within an hour of the reset.` : item.resume ? "Usage limit reached. Alter will try once after the reset." : item.text}
                     </div>
                   </div>
                 ))}
